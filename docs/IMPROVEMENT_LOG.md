@@ -49,6 +49,8 @@ evaluation (#41).
   events/s including start-up. Micro-batch latency was p50 3.2 s and p95 8.9 s
   for 20k-event batches on `local[*]`. Runner noise is large: the first run
   measured 9,293 events/s.
+- **Reproduction:** run [47740775495](https://github.com/HuLaxx/Sentinance/actions/runs/47740775495) on commit `82850cf` reproduced 42/42 tests
+  and 170/170 reconciled bars with 0 drops, at 8,689 events/s steady state.
 - **Finding:** the first run published unkeyed events. Sticky partitioning
   skewed event time across partitions, so the global watermark dropped the
   slower partitions' rows and only 120 of 170 bars were emitted. Keying by
