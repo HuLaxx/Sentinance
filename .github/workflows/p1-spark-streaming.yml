@@ -103,6 +103,15 @@ jobs:
           python benchmark_streaming.py --events 100000 --report-dir "$REPORT_DIR" \
             2>&1 | tee "$REPORT_DIR/benchmark.log"
 
+      - name: Diagnostic - unkeyed partition skew vs the watermark
+        if: always() && steps.tests.outcome != 'skipped'
+        continue-on-error: true
+        working-directory: apps/spark
+        run: |
+          set -o pipefail
+          python benchmark_streaming.py --events 100000 --unkeyed-skew-demo \
+            --report-dir "$REPORT_DIR" 2>&1 | tee "$REPORT_DIR/skew-demo.log"
+
       - name: Upload streaming evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -149,7 +158,10 @@ jobs:
                   out += ["", "<details><summary>Failing tests</summary>", "", *bad[:20], "", "</details>"]
           bench = rd / "streaming-benchmark.md"
           if bench.exists():
-              out += ["", "#### Throughput benchmark", "", bench.read_text()]
+              out += ["", "#### Throughput benchmark (keyed like production, must reconcile)", "", bench.read_text()]
+          skew = rd / "streaming-skew-demo.md"
+          if skew.exists():
+              out += ["", "<details><summary>Diagnostic: unkeyed partition skew vs the watermark (informational)</summary>", "", skew.read_text(), "</details>"]
           for name, outcome in (("tests.log", os.environ["TESTS_OUTCOME"]), ("benchmark.log", os.environ["BENCH_OUTCOME"])):
               log = rd / name
               if outcome != "success" and log.exists():
