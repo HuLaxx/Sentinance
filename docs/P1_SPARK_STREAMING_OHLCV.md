@@ -60,7 +60,10 @@ and quarantine queries running together.
 These numbers are noisy on shared runners. The first CI run (the unkeyed
 variant described below) measured 9,293 events/s in steady state. The unkeyed
 diagnostic in run 47740140019 measured 5,733 events/s. Read the figures as
-an order of magnitude, not a capacity claim. The
+an order of magnitude, not a capacity claim.
+A repeat keyed run, [47740775495](https://github.com/HuLaxx/Sentinance/actions/runs/47740775495) on commit `82850cf`, reproduced 42/42 tests and
+170/170 reconciled bars with 0 drops, at 8,689 events/s steady state and
+micro-batch p50/p95 of 1.8/6.3 s. The
 batch latency is the time to process a 20,000-event micro-batch, not the
 end-to-end latency of a single event. This is single-machine `local[*]` Spark,
 not a cluster.
