@@ -66,7 +66,11 @@ def percentile(values: list[float], q: float) -> float:
 
 
 def publish(
-    bootstrap: str, topic: str, partitions: int, payloads: list[bytes]
+    bootstrap: str,
+    topic: str,
+    partitions: int,
+    payloads: list[bytes],
+    keys: list[bytes | None],
 ) -> float:
     from confluent_kafka import Producer
     from confluent_kafka.admin import AdminClient, NewTopic
@@ -89,10 +93,10 @@ def publish(
             errors.append(str(err))
 
     started = time.perf_counter()
-    for i, value in enumerate(payloads):
+    for i, (key, value) in enumerate(zip(keys, payloads, strict=True)):
         while True:
             try:
-                producer.produce(topic, value=value, on_delivery=on_delivery)
+                producer.produce(topic, key=key, value=value, on_delivery=on_delivery)
                 break
             except BufferError:
                 producer.poll(0.05)
@@ -141,7 +145,15 @@ def run(args: argparse.Namespace) -> dict:
         for t in ticks + flush
     ]
     topic = f"sentinance.prices.v1.bench-{uuid.uuid4().hex[:8]}"
-    publish_s = publish(args.bootstrap_servers, topic, args.partitions, payloads)
+    # Production keys price events by "source:symbol" (apps/api/kafka_producer.py),
+    # so every partition carries an interleaved, time-ordered stream. The
+    # skew demo publishes unkeyed: librdkafka's sticky partitioner then puts
+    # long contiguous time ranges on one partition at a time.
+    if args.unkeyed_skew_demo:
+        keys: list[bytes | None] = [None] * len(payloads)
+    else:
+        keys = [f"{t.source}:{t.symbol}".encode() for t in ticks + flush]
+    publish_s = publish(args.bootstrap_servers, topic, args.partitions, payloads, keys)
 
     work = Path(tempfile.mkdtemp(prefix="sentinance-bench-"))
     cfg = StreamConfig(
@@ -235,10 +247,20 @@ def run(args: argparse.Namespace) -> dict:
     shutil.rmtree(work, ignore_errors=True)
 
     return {
-        "label": "SYNTHETIC events; local Spark on a single machine; not a production measurement",
+        "label": (
+            "SYNTHETIC events; local Spark on a single machine; not a production measurement"
+            + (
+                " | DIAGNOSTIC: unkeyed partition-skew demo"
+                if args.unkeyed_skew_demo
+                else ""
+            )
+        ),
         "measured_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "conditions": {
             "events": args.events,
+            "kafka_keys": "none (sticky partitioner)"
+            if args.unkeyed_skew_demo
+            else "source:symbol",
             "flush_events": len(flush),
             "symbols": args.symbols,
             "kafka_partitions": args.partitions,
@@ -295,12 +317,15 @@ def to_markdown(report: dict) -> str:
         f"| Steady-state throughput (excl. first batch) | {r['steady_state_events_per_second']:,} events/s |",
         f"| Micro-batch latency p50 / p95 / max | {r['batch_latency_ms_p50']} / {r['batch_latency_ms_p95']} / {r['batch_latency_ms_max']} ms |",
         f"| Bars emitted / expected | {r['bars_emitted']} / {r['bars_expected']} |",
+        f"| Rows dropped by watermark | {r['rows_dropped_by_watermark']:,} |",
         f"| Reconciled with reference model | {r['reconciled_with_reference_model']} |",
+        f"| Wall time until all bars finalised | {r['wall_seconds_until_bars_finalised']} s |",
         f"| Kafka publish rate (acks=all, idempotent) | {r['kafka_publish_events_per_second']:,} events/s |",
         "",
         (
             f"Conditions: Spark {c['spark_version']} `{c['spark_master']}`, Java {c['java_version']}, "
-            f"{c['cpu_count']} CPUs, {c['kafka_partitions']} Kafka partitions, {c['shuffle_partitions']} shuffle "
+            f"{c['cpu_count']} CPUs, {c['kafka_partitions']} Kafka partitions (keys: {c['kafka_keys']}), "
+            f"{c['shuffle_partitions']} shuffle "
             f"partitions, {c['state_store']} state store, {c['symbols']} symbols, window {c['window']}, "
             f"watermark {c['watermark']}, queries: {c['concurrent_queries']}. Platform: {c['platform']}."
         ),
@@ -323,19 +348,29 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--shuffle-partitions", type=int, default=4)
     p.add_argument("--max-offsets-per-trigger", type=int, default=20_000)
     p.add_argument("--report-dir", default=".")
+    p.add_argument(
+        "--unkeyed-skew-demo",
+        action="store_true",
+        help="Diagnostic: publish without keys to show watermark drops caused by "
+        "partition event-time skew. Never fails on reconciliation.",
+    )
     args = p.parse_args(argv)
 
     report = run(args)
     out = Path(args.report_dir)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "streaming-benchmark.json").write_text(json.dumps(report, indent=2))
+    stem = "streaming-skew-demo" if args.unkeyed_skew_demo else "streaming-benchmark"
+    (out / f"{stem}.json").write_text(json.dumps(report, indent=2))
     md = to_markdown(report)
-    (out / "streaming-benchmark.md").write_text(md + "\n")
+    (out / f"{stem}.md").write_text(md + "\n")
     print(md)
-    ok = report["results"]["reconciled_with_reference_model"]
+    if args.unkeyed_skew_demo:
+        return 0
+    r = report["results"]
     ok = (
-        ok
-        and report["results"]["input_rows_processed"]
+        r["reconciled_with_reference_model"]
+        and r["rows_dropped_by_watermark"] == 0
+        and r["input_rows_processed"]
         == args.events + report["conditions"]["flush_events"]
     )
     return 0 if ok else 1
