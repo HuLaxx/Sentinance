@@ -1,0 +1,6 @@
+# Spark Structured Streaming job and its tests (Java 17 runtime required).
+# The Kafka connector jar is resolved by Spark from Maven Central at session
+# start: org.apache.spark:spark-sql-kafka-0-10_2.12 matching pyspark below.
+pyspark==3.5.3
+confluent-kafka==2.6.1
+pytest==7.4.3
