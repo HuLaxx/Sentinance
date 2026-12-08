@@ -10,6 +10,12 @@ on:
       - 'apps/ml/backtest/**'
       - 'apps/api/data/btc_training_data.json'
       - '.github/workflows/p2-lstm-backtest.yml'
+  push:
+    branches: ['improve/**']
+    paths:
+      - 'apps/ml/backtest/**'
+      - 'apps/api/data/btc_training_data.json'
+      - '.github/workflows/p2-lstm-backtest.yml'
   workflow_dispatch:
 
 permissions:
