@@ -257,6 +257,7 @@ def markdown(report: dict) -> str:
                 f"{summary['rmse_skill_vs_naive']['std']:.4f}."
             ),
         ]
+    tail += ["", *fit_summary(report)]
     tail += [
         "",
         (
@@ -265,6 +266,22 @@ def markdown(report: dict) -> str:
         ),
     ]
     return "\n".join(head + lines + tail) + "\n"
+
+
+def fit_summary(report: dict) -> list[str]:
+    """One line per fitted model: what each fold chose and how long it took."""
+    out = []
+    for name, folds in report["fit_details"].items():
+        seconds = report["fit_seconds"][name]
+        if folds and "ridge_alpha" in folds[0]:
+            alphas = ", ".join(f"{f['ridge_alpha']:g}" for f in folds)
+            out.append(f"- `{name}`: alpha per fold [{alphas}]; fit {seconds} s")
+        elif folds and "best_epoch" in folds[0]:
+            epochs = ", ".join(str(f["best_epoch"]) for f in folds)
+            out.append(
+                f"- `{name}`: early-stopping epoch per fold [{epochs}]; fit {seconds} s"
+            )
+    return out
 
 
 def write_outputs(report: dict, out_dir: Path) -> None:

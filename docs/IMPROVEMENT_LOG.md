@@ -1,0 +1,120 @@
+# Improvement log
+
+Each entry records one scheduled improvement: what changed, the evidence for
+it, and an honest status. Statuses are **COMPLETED & VERIFIED**,
+**IMPLEMENTED BUT NOT VERIFIED** and **BLOCKED**. Numbers come only from runs
+that were actually executed, and synthetic data is labelled as synthetic.
+For the skill-by-skill view, see [SKILLS_EVIDENCE.md](SKILLS_EVIDENCE.md).
+
+Work before this log started is summarised in the
+[evidence register](EVIDENCE_REGISTER.md). That work includes the stacked
+P0–P3 PRs integrated in #38, the Docker images and the RAG retrieval
+evaluation (#41).
+
+---
+
+## 2026-12-07: Spark Structured Streaming OHLCV over Kafka (backlog item 1)
+
+**PR:** [#45](https://github.com/HuLaxx/Sentinance/pull/45) ·
+**Design and results:** [P1_SPARK_STREAMING_OHLCV.md](P1_SPARK_STREAMING_OHLCV.md)
+
+**What changed**
+
+- Added `apps/spark/price_stream_ohlcv.py`, a Spark 3.5 Structured Streaming
+  job over `sentinance.prices.v1`. It produces event-time one-minute OHLCV bars
+  with VWAP and tick count, using a 2-minute watermark. It also adds
+  watermark-bounded de-duplication of republished events, a RocksDB state
+  store, a Parquet file sink with checkpointed Kafka offsets (exactly-once
+  output across restarts), and a quarantine query for contract violations.
+- Added `apps/spark/ohlcv_reference.py`, an independent pure-Python model that
+  the Spark output is reconciled against.
+- Added `apps/spark/benchmark_streaming.py`, a 100k-event synthetic benchmark
+  that fails unless every bar reconciles and no rows are dropped by the
+  watermark.
+- Added the `P1 Spark Streaming` workflow. It runs Kafka 3.9.1, Java 17 and
+  PySpark 3.5.3, runs the tests and the benchmark, and posts the results to
+  the PR. On failure the comment includes the log tails.
+
+**Evidence** (CI [run 47740140019](https://github.com/HuLaxx/Sentinance/actions/runs/47740140019), commit `39ef766`, `ubuntu-latest` 4 vCPU)
+
+- **Tests:** 42 passed, 0 failed, 0 skipped. The real-broker tests cover:
+  - a tick behind the watermark is dropped and counted;
+  - an out-of-order tick within the allowance is kept;
+  - duplicates count once;
+  - a restart from the checkpoint reads only new offsets and emits no
+    duplicate bars;
+  - four poison records are quarantined with distinct reasons.
+- **Benchmark (synthetic):** 100,010 events, 170 of 170 bars reconciled, 0
+  watermark drops. Throughput was 5,484 events/s in steady state and 3,600
+  events/s including start-up. Micro-batch latency was p50 3.2 s and p95 8.9 s
+  for 20k-event batches on `local[*]`. Runner noise is large: the first run
+  measured 9,293 events/s.
+- **Reproduction:** run [47740775495](https://github.com/HuLaxx/Sentinance/actions/runs/47740775495) on commit `82850cf` reproduced 42/42 tests
+  and 170/170 reconciled bars with 0 drops, at 8,689 events/s steady state.
+- **Finding:** the first run published unkeyed events. Sticky partitioning
+  skewed event time across partitions, so the global watermark dropped the
+  slower partitions' rows and only 120 of 170 bars were emitted. Keying by
+  `source:symbol`, as the production producer already does, fixed it. The
+  unkeyed run remains in CI as a labelled diagnostic and dropped 15,734 rows
+  in run 47740140019.
+- **Unrelated, pre-existing check:** `npm audit (production + all)` failed on
+  this PR, which does not touch `apps/web`. The same check passed on
+  2026-11-25, which suggests a newly published advisory. It was not
+  investigated in this PR.
+
+**Status: COMPLETED & VERIFIED** (CI, synthetic data, single-machine Spark).
+The job is not deployed and is not connected to live exchange data.
+
+**Next:** backlog item 2, an LSTM walk-forward backtest against a naive
+baseline with MAE and RMSE on a documented sample dataset.
+
+---
+
+## 2026-12-08: LSTM walk-forward backtest against naive baselines (backlog item 2)
+
+**Branch:** `improve/lstm-walk-forward-20261208` ·
+**Design and results:** [P2_LSTM_WALK_FORWARD_BACKTEST.md](P2_LSTM_WALK_FORWARD_BACKTEST.md)
+
+**What changed**
+
+- Added `apps/ml/backtest/`, a walk-forward harness on the pinned 1,000-hour
+  BTCUSDT sample (SHA-256 checked). It refits every 48 hours on an expanding
+  window and tests the last 336 hours. It reports MAE, RMSE, MAPE,
+  directional accuracy and a Diebold-Mariano test against naive.
+- Added a real `torch.nn.LSTM` forecaster. Scaling uses training data only,
+  early stopping uses a chronological validation tail, and the model is then
+  refitted on the full window. Training is deterministic.
+- Added naive, drift and ridge-autoregression baselines on the same windows.
+- Added the `P2 LSTM Walk-Forward Backtest` workflow. It installs CPU PyTorch
+  2.5.1, runs the tests with coverage and the three-seed gated backtest, then
+  reruns seed 0 in a fresh process, which must produce identical forecasts.
+  Results and log tails are posted to the PR.
+
+**Evidence** (CI [run 48157028314](https://github.com/HuLaxx/Sentinance/actions/runs/48157028314), commit `8544ab4`, historical sample)
+
+- **Tests:** 27 passed, 0 failed, 0 skipped. Line coverage of
+  `apps/ml/backtest` was 99%. The tests include look-ahead checks with
+  control and boundary cases, an independent recomputation of the naive
+  metrics, and LSTM learning tests on AR(1) and nonlinear synthetic signals.
+- **Backtest:** naive MAE 195.50 and RMSE 288.77 USD.
+  - The LSTM averaged MAE 196.45 ± 0.70 and RMSE 289.44 ± 0.52 over 3 seeds.
+  - Ridge scored MAE 195.84 and RMSE 289.39.
+  - Every Diebold-Mariano p-value was above 0.26.
+  - **No model beats naive on this sample**, and the result is reported as
+    such.
+- **Repeatability:** the seed-0 rerun in a fresh process produced 336 of 336
+  identical forecasts. The baseline numbers also reproduce exactly on a
+  different machine and Python version.
+- **Unrelated, pre-existing check:** `npm audit (production + all)` fails on
+  `main` too, with a critical `cross-spawn` advisory in a dev dependency
+  (run 47742596537). It is not addressed here.
+- **Access:** opening the pull request through the API was refused by this
+  session's permission policy. The branch is pushed and CI ran on the push.
+
+**Status: COMPLETED & VERIFIED** (CI, one fixed historical sample). The
+serving path is still the documented mock, and no model is deployed or
+registered.
+
+**Next:** backlog item 3, landing price events in S3 (and optionally Kinesis)
+through LocalStack, tested in CI.
+
