@@ -97,6 +97,11 @@ Across the three seeds, the LSTM's MAE was 196.45 ± 0.70 USD, its RMSE was
 - The ridge penalty went to the top of the grid (1e5) in 5 of 7 folds. That
   shrinks it to drift and is itself evidence that the windows carry no
   usable linear signal.
+- The LSTM's early stopping usually picked very few epochs. Per fold, the
+  epochs chosen were 1, 1, 3, 1, 3, 18, 3 for seed 0; 6, 10, 5, 7, 12, 24, 24
+  for seed 1; and 1, 6, 34, 1, 2, 22, 22 for seed 2 (CI run 48157839774).
+  Validation loss stops improving almost at once when there is nothing to
+  learn.
 
 **Evidence that the LSTM can learn when there is signal.** The same
 `LSTMForecaster` passes two synthetic learning tests in the same CI run:
@@ -110,7 +115,10 @@ Across the three seeds, the LSTM's MAE was 196.45 ± 0.70 USD, its RMSE was
 The flat result on BTC therefore comes from the data, not from a broken model.
 
 **Repeatability.** In the same run, seed 0 was rerun in a fresh process and
-produced 336 identical forecasts. The NumPy baselines also reproduce exactly
+produced 336 identical forecasts. A second CI run on a different job,
+[48157839774](https://github.com/HuLaxx/Sentinance/actions/runs/48157839774)
+on commit `56aa344`, reproduced every number in the table exactly. It also
+passed 27 of 27 tests at 99% coverage. The NumPy baselines also reproduce exactly
 on a different machine (local Python 3.13, NumPy 2.5.3).
 
 ## Tests

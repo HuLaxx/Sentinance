@@ -103,8 +103,11 @@ baseline with MAE and RMSE on a documented sample dataset.
   - **No model beats naive on this sample**, and the result is reported as
     such.
 - **Repeatability:** the seed-0 rerun in a fresh process produced 336 of 336
-  identical forecasts. The baseline numbers also reproduce exactly on a
-  different machine and Python version.
+  identical forecasts. A second CI run,
+  [48157839774](https://github.com/HuLaxx/Sentinance/actions/runs/48157839774)
+  on commit `56aa344`, reproduced every metric exactly and passed 27 of 27
+  tests. The baseline numbers also reproduce exactly on a different machine
+  and Python version.
 - **Unrelated, pre-existing check:** `npm audit (production + all)` fails on
   `main` too, with a critical `cross-spawn` advisory in a dev dependency
   (run 47742596537). It is not addressed here.
