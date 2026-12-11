@@ -83,7 +83,7 @@ Explore the separation of language-model commentary, retrieval, agent orchestrat
 
 Investigate LSTM-based prediction pathways alongside indicators, backtesting and fallback behavior. Forecasts are experimental outputs, not guarantees.
 
-**Explore:** [Prediction module](apps/api/predictor.py) · [ML architecture decision](docs/adr/009-lstm-price-prediction.md)
+**Explore:** [LSTM walk-forward backtest](docs/P2_LSTM_WALK_FORWARD_BACKTEST.md) · [Prediction module](apps/api/predictor.py) · [ML architecture decision](docs/adr/009-lstm-price-prediction.md)
 
 </td>
 <td width="50%" valign="top">
@@ -108,7 +108,7 @@ This repository includes real implementation code **and** infrastructure that is
 | Price WebSocket and technical indicator paths | Implemented in source; availability depends on data providers | [API modules](apps/api) |
 | Gemini / Groq model responses | Provider-dependent; mocked fallback documented | [Stack inventory](docs/TECH_STACK.md) |
 | LangGraph research orchestration | Agent code exists; mock-agent paths documented | [Agent](apps/api/agent.py) |
-| LSTM prediction / PyTorch | Optional model; mock predictions documented | [Forecasting](apps/api/predictor.py) |
+| LSTM prediction / PyTorch | Serving path is a documented mock. A real PyTorch LSTM is evaluated walk-forward in CI against naive, drift and ridge baselines; it does **not** beat naive on the 1,000-hour sample | [Backtest results](docs/P2_LSTM_WALK_FORWARD_BACKTEST.md) · [Forecasting](apps/api/predictor.py) |
 | PostgreSQL, Qdrant, Kafka, MLflow and Kubernetes | Mix of local/configured integrations, not proof of hosted operation | [Integration status](docs/TECH_STACK.md) · [Infrastructure](infra) |
 | Tests / code coverage | Suites exist; **current pass count and coverage not independently verified here** | [API tests](apps/api/tests) · [Web tests](apps/web/src/__tests__) |
 

@@ -1,0 +1,157 @@
+# PyTorch LSTM walk-forward backtest against naive, drift and ridge baselines
+# on the pinned 1,000-hour BTCUSDT sample. CPU only, no credentials, no cloud.
+# Posts tests, coverage, the metrics table and log tails (on failure) to the PR.
+name: P2 LSTM Walk-Forward Backtest
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/ml/backtest/**'
+      - 'apps/api/data/btc_training_data.json'
+      - '.github/workflows/p2-lstm-backtest.yml'
+  push:
+    branches: ['improve/**']
+    paths:
+      - 'apps/ml/backtest/**'
+      - 'apps/api/data/btc_training_data.json'
+      - '.github/workflows/p2-lstm-backtest.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: p2-lstm-backtest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lstm-backtest:
+    name: LSTM walk-forward backtest
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      REPORT_DIR: ${{ github.workspace }}/backtest-evidence
+      REQUIRE_TORCH: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: apps/ml/backtest/requirements-backtest.txt
+
+      - name: Install CPU PyTorch and test tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r apps/ml/backtest/requirements-backtest.txt
+          python -c "import torch, numpy; print('torch', torch.__version__, 'numpy', numpy.__version__, 'threads', torch.get_num_threads())"
+          mkdir -p "$REPORT_DIR"
+
+      - name: Unit, leakage and learning tests
+        id: tests
+        working-directory: apps/ml/backtest
+        run: |
+          set -o pipefail
+          python -m pytest -v --cov=. --cov-report=term --cov-report=xml:"$REPORT_DIR/coverage.xml" \
+            --junitxml="$REPORT_DIR/junit.xml" 2>&1 | tee "$REPORT_DIR/tests.log"
+
+      - name: Walk-forward backtest (3 seeds, gated)
+        id: backtest
+        if: always() && steps.tests.outcome != 'skipped'
+        working-directory: apps/ml/backtest
+        run: |
+          set -o pipefail
+          python run_backtest.py --seeds 0 1 2 --gate --out-dir "$REPORT_DIR/backtest" \
+            2>&1 | tee "$REPORT_DIR/backtest.log"
+
+      - name: Repeatability - rerun seed 0 in a fresh process
+        id: rerun
+        if: always() && steps.backtest.outcome == 'success'
+        working-directory: apps/ml/backtest
+        run: |
+          set -o pipefail
+          python run_backtest.py --seeds 0 --out-dir "$REPORT_DIR/rerun" 2>&1 | tee "$REPORT_DIR/rerun.log"
+          python - <<'PY' 2>&1 | tee -a "$REPORT_DIR/rerun.log"
+          import csv, os, pathlib
+          rd = pathlib.Path(os.environ["REPORT_DIR"])
+          def column(path, name):
+              with open(path) as fh:
+                  return [row[name] for row in csv.DictReader(fh)]
+          a = column(rd / "backtest" / "predictions.csv", "lstm_seed0")
+          b = column(rd / "rerun" / "predictions.csv", "lstm_seed0")
+          same = a == b
+          msg = f"seed 0 rerun: {len(a)} forecasts, identical={same}"
+          print(msg)
+          (rd / "rerun.md").write_text(msg + "\n")
+          raise SystemExit(0 if same else 1)
+          PY
+
+      - name: Upload backtest evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lstm-walk-forward-evidence
+          path: ${{ env.REPORT_DIR }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Post results to the pull request
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TESTS_OUTCOME: ${{ steps.tests.outcome }}
+          BACKTEST_OUTCOME: ${{ steps.backtest.outcome }}
+          RERUN_OUTCOME: ${{ steps.rerun.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          rd = pathlib.Path(os.environ["REPORT_DIR"])
+          t, b, r = (os.environ[k] for k in ("TESTS_OUTCOME", "BACKTEST_OUTCOME", "RERUN_OUTCOME"))
+          ok = t == "success" and b == "success" and r == "success"
+          out = [
+              f"### {'✅' if ok else '❌'} P2 LSTM walk-forward backtest — `{os.environ['HEAD_SHA'][:7]}`",
+              f"Tests: **{t}** · Backtest gate: **{b}** · Seed-0 rerun identical: **{r}** · [run]({os.environ['RUN_URL']})",
+          ]
+          junit = rd / "junit.xml"
+          if junit.exists():
+              root = ET.parse(junit).getroot()
+              suites = root.findall("testsuite") if root.tag == "testsuites" else [root]
+              tot = {k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "failures", "errors", "skipped")}
+              secs = sum(float(s.get("time", 0)) for s in suites)
+              passed = tot["tests"] - tot["failures"] - tot["errors"] - tot["skipped"]
+              out += ["", f"**pytest:** {passed} passed, {tot['failures']} failed, {tot['errors']} errors, {tot['skipped']} skipped in {secs:.1f}s"]
+              bad = []
+              for case in root.iter("testcase"):
+                  for tag in ("failure", "error"):
+                      el = case.find(tag)
+                      if el is not None:
+                          bad.append(f"- `{case.get('classname')}::{case.get('name')}` — {(el.get('message') or '')[:300]}")
+              if bad:
+                  out += ["", "<details><summary>Failing tests</summary>", "", *bad[:20], "", "</details>"]
+          cov = rd / "coverage.xml"
+          if cov.exists():
+              rate = float(ET.parse(cov).getroot().get("line-rate", 0))
+              out.append(f"**Line coverage (apps/ml/backtest):** {rate * 100:.1f}%")
+          table = rd / "backtest" / "backtest-report.md"
+          if table.exists():
+              out += ["", "#### Walk-forward results (historical sample, not live performance)", "", table.read_text()]
+          rerun = rd / "rerun.md"
+          if rerun.exists():
+              out += ["", f"Repeatability: {rerun.read_text().strip()}"]
+          for name, outcome in (("tests.log", t), ("backtest.log", b), ("rerun.log", r)):
+              log = rd / name
+              if outcome not in ("success", "skipped") and log.exists():
+                  tail = log.read_text(errors="replace").splitlines()[-120:]
+                  out += ["", f"<details><summary>Tail of {name}</summary>", "", "```", *tail, "```", "</details>"]
+          (rd / "comment.md").write_text("\n".join(out)[:65000])
+          PY
+          gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" -F body=@"$REPORT_DIR/comment.md" > /dev/null
