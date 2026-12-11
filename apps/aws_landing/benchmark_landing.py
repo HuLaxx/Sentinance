@@ -24,7 +24,11 @@ import time
 import uuid
 from pathlib import Path
 
-from aws_local import (
+# Run as a script: make the shared contract in apps/api importable, as
+# conftest.py does for pytest and the Terraform zip does for the Lambda.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "api"))
+
+from aws_local import (  # noqa: E402
     clients,
     create_bucket,
     create_stream,
@@ -32,10 +36,10 @@ from aws_local import (
     read_stream,
     s3_put,
 )
-from lake_reader import list_keys, read_raw, reconcile
-from landing import RAW_PREFIX, process_batch
-from producer import put_price_events
-from synthetic import make_events
+from lake_reader import list_keys, read_raw, reconcile  # noqa: E402
+from landing import RAW_PREFIX, process_batch  # noqa: E402
+from producer import put_price_events  # noqa: E402
+from synthetic import make_events  # noqa: E402
 
 BATCH = 100
 
