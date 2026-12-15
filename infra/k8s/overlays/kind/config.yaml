@@ -1,0 +1,10 @@
+# Production security mode with reserved .test names, so CI exercises the same
+# Host and Origin checks that a real deployment would.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sentinance-config
+  namespace: sentinance
+data:
+  FRONTEND_URL: "https://sentinance.test"
+  SENTINANCE_ALLOWED_HOSTS: "api,api.sentinance.test"
