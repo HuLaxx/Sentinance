@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# TEMPLATE. The host names below are placeholders and nothing is deployed from
+# this overlay today. See ../../README.md for what an operator must supply.
+# It ships no Secret: pods wait in CreateContainerConfigError until
+# `sentinance-secrets` exists, rather than starting with a known password.
+resources:
+  - ../../base
+  - ingress.yaml
+
+patches:
+  - path: config.yaml
+
+images:
+  - name: sentinance/api
+    newTag: set-a-release-tag
+  - name: sentinance/web
+    newTag: set-a-release-tag

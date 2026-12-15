@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  # "replicas" is owned by the HorizontalPodAutoscaler.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+        sentinance.io/access-api: "true"
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001 # "nextjs" in the image
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: sentinance/web
+          ports:
+            - containerPort: 3000
+              name: http
+          env:
+            # Read by the Next.js server at run time. NEXT_PUBLIC_* values are
+            # compiled into the browser bundle when the image is built, so
+            # setting them here would do nothing.
+            - name: API_BASE_URL
+              value: "http://api:8000"
+            - name: SENTINANCE_API_URL
+              value: "http://api:8000"
+            # Allows plain HTTP to this one in-cluster host only.
+            - name: SENTINANCE_API_INTERNAL_HOST
+              value: "api"
+            - name: HOSTNAME
+              value: "0.0.0.0"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: next-cache
+              mountPath: /app/.next/cache
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet: &home
+              path: /
+              port: http
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: *home
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: *home
+            periodSeconds: 5
+            timeoutSeconds: 5
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "384Mi"
+              cpu: "500m"
+      volumes:
+        - name: next-cache
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3000
+      targetPort: http
+      name: http
+  selector:
+    app: web

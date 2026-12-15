@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sentinance-config
+  namespace: sentinance
+data:
+  FRONTEND_URL: "https://sentinance.example.com"
+  # "api" is the in-cluster name used by the web pods and the kubelet probes.
+  SENTINANCE_ALLOWED_HOSTS: "api,api.sentinance.example.com"

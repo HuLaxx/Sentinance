@@ -57,22 +57,13 @@ npm run dev
 
 ### Option 3: Kubernetes
 
-For cloud-native deployment:
+The manifests are tested on a disposable kind cluster in CI. They are not
+deployed to a hosted cluster. Setup, required operator inputs and the local
+quick start are in [`infra/k8s/README.md`](../infra/k8s/README.md):
 
 ```bash
-# 1. Create namespace
-kubectl create namespace sentinance
-
-# 2. Create secrets
-kubectl create secret generic sentinance-secrets \
-  --from-env-file=.env \
-  -n sentinance
-
-# 3. Deploy
-kubectl apply -k infra/k8s/
-
-# 4. Check pods
-kubectl get pods -n sentinance
+make k8s-up      # local kind cluster
+./infra/k8s/deploy.sh production   # after supplying images, hosts and the Secret
 ```
 
 ---

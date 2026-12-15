@@ -24,10 +24,12 @@ is **production** unless a developer explicitly opts into development mode.
 **127.0.0.1**, not all external interfaces. The frontend Docker port and
 separate public ingress must still be audited before deployment.
 
-`infra/k8s/config.yaml` intentionally selects `SENTINANCE_ENV=production`
-without inventing a frontend or API FQDN. Both Kubernetes and Compose
-production startup **must fail** until `FRONTEND_URL` and
-`SENTINANCE_ALLOWED_HOSTS` have been populated with the real public values.
+`infra/k8s/base/config.yaml` intentionally selects `SENTINANCE_ENV=production`
+without a frontend or API host name. Production startup **must fail** until an
+overlay sets `FRONTEND_URL` and `SENTINANCE_ALLOWED_HOSTS`. The host list must
+also contain `api`, the in-cluster name that the web pods and kubelet probes
+use. The kind overlay uses reserved `.test` names, and CI checks unknown Host
+headers and WebSocket origins against it.
 
 The startup program `apps/api/server.py` passes the parsed trusted literal
 peer IPs to Uvicorn's `forwarded_allow_ips`. Wildcards, `0.0.0.0/0`,

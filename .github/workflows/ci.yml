@@ -315,10 +315,11 @@ jobs:
           printf %s "${{ secrets.KUBECONFIG }}" | base64 --decode > "$RUNNER_TEMP/kubeconfig.yaml"
           echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig.yaml" >> "$GITHUB_ENV"
 
+      # Operator action only. The images must already be in a registry the
+      # cluster can pull from: this workflow builds them but does not push.
       - name: Deploy to Kubernetes
+        working-directory: infra/k8s
         run: |
-          export IMAGE_TAG=${{ github.sha }}
-          envsubst < infra/k8s/api.yaml | kubectl apply -f -
-          envsubst < infra/k8s/web.yaml | kubectl apply -f -
-          kubectl rollout status deployment/api -n sentinance --timeout=120s
-          kubectl rollout status deployment/web -n sentinance --timeout=120s
+          (cd overlays/production && kustomize edit set image \
+            "sentinance/api=*:${{ github.sha }}" "sentinance/web=*:${{ github.sha }}")
+          ./deploy.sh production
