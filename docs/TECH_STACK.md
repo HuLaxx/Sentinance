@@ -11,6 +11,7 @@
 | ✅ **Live** | Fully integrated and working |
 | 🔄 **Fallback** | Has fallback/mock when unavailable |
 | ⚠️ **Optional** | Works without it, enhanced with it |
+| 🧪 **CI-tested** | Deployed and tested in a disposable CI environment, not hosted |
 | 🔧 **Configured** | Config ready, not running |
 
 ---
@@ -115,7 +116,7 @@
 |------------|---------|---------|--------|
 | **Docker** | latest | Containerization | ✅ Live |
 | **docker-compose** | latest | Local orchestration | ✅ Live |
-| **Kubernetes** | 1.28+ | Production orchestration | 🔧 Configured |
+| **Kubernetes** | 1.35 (kind) | Orchestration; [deployed and tested in CI](P4_KUBERNETES_KIND.md), not hosted | 🧪 CI-tested |
 | **GitHub Actions** | latest | CI/CD | 🔧 Configured |
 | **Nginx** | latest | Ingress/proxy | 🔧 Configured |
 
