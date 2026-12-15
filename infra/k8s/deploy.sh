@@ -1,73 +1,43 @@
-#!/bin/bash
-# Sentinance Kubernetes Deployment Script
+#!/usr/bin/env bash
+# Deploy an overlay and wait until it really works.
+#
+#   ./deploy.sh kind
+#   ./deploy.sh production
+#
+# Uses the current kubectl context. Exits non-zero, with diagnostics, if any
+# job or rollout does not finish.
+set -euo pipefail
 
-set -e
+overlay="${1:?usage: deploy.sh <overlay>, e.g. kind or production}"
+dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/overlays/${overlay}"
+ns=sentinance
+[[ -f "$dir/kustomization.yaml" ]] || { echo "no overlay at $dir" >&2; exit 2; }
 
-NAMESPACE="sentinance"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+diagnose() {
+  echo "::: deployment failed, cluster state follows" >&2
+  kubectl -n "$ns" get pods -o wide >&2 || true
+  kubectl -n "$ns" get events --field-selector type=Warning --sort-by=.lastTimestamp 2>/dev/null | tail -25 >&2 || true
+  for pod in $(kubectl -n "$ns" get pods --no-headers 2>/dev/null \
+      | awk '{split($2, r, "/"); if ($3 != "Completed" && (r[1] != r[2] || $4 > 0)) print $1}'); do
+    echo "--- $pod" >&2
+    kubectl -n "$ns" logs "$pod" --all-containers --tail=25 >&2 || true
+    kubectl -n "$ns" logs "$pod" --previous --tail=25 >&2 2>/dev/null || true
+  done
+}
+trap diagnose ERR
 
-echo "🚀 Deploying Sentinance to Kubernetes..."
+# A finished Job is immutable, so a new image tag needs a new Job. Both are
+# idempotent. The schema gate in the API pods waits for the migration.
+kubectl -n "$ns" delete job db-migrate kafka-topics --ignore-not-found --wait=true
 
-# Check kubectl
-if ! command -v kubectl &> /dev/null; then
-    echo "❌ kubectl not found. Please install kubectl."
-    exit 1
-fi
+kubectl apply -k "$dir"
 
-# Check cluster connection
-if ! kubectl cluster-info &> /dev/null; then
-    echo "❌ Cannot connect to Kubernetes cluster."
-    exit 1
-fi
+for store in postgres kafka qdrant; do
+  kubectl -n "$ns" rollout status "statefulset/$store" --timeout=300s
+done
+kubectl -n "$ns" wait --for=condition=complete job/db-migrate job/kafka-topics --timeout=300s
+for app in redis api price-ledger web; do
+  kubectl -n "$ns" rollout status "deployment/$app" --timeout=300s
+done
 
-echo "✅ Connected to cluster"
-
-# Create namespace if not exists
-echo "📦 Creating namespace..."
-kubectl apply -f "$SCRIPT_DIR/namespace.yaml"
-
-# Apply config and secrets
-echo "🔧 Applying configuration..."
-kubectl apply -f "$SCRIPT_DIR/config.yaml"
-
-# Deploy databases
-echo "🗄️ Deploying databases..."
-kubectl apply -f "$SCRIPT_DIR/database.yaml"
-
-# Wait for databases to be ready
-echo "⏳ Waiting for databases..."
-kubectl wait --for=condition=ready pod -l app=postgres -n $NAMESPACE --timeout=120s || true
-kubectl wait --for=condition=ready pod -l app=redis -n $NAMESPACE --timeout=60s || true
-
-# Deploy API
-echo "🔌 Deploying API..."
-kubectl apply -f "$SCRIPT_DIR/api.yaml"
-
-# Deploy Web
-echo "🌐 Deploying Web..."
-kubectl apply -f "$SCRIPT_DIR/web.yaml"
-
-# Apply Ingress
-echo "🔀 Configuring Ingress..."
-kubectl apply -f "$SCRIPT_DIR/ingress.yaml"
-
-# Apply autoscaling
-echo "📈 Configuring autoscaling..."
-kubectl apply -f "$SCRIPT_DIR/autoscaling.yaml"
-
-# Wait for deployments
-echo "⏳ Waiting for deployments to be ready..."
-kubectl rollout status deployment/api -n $NAMESPACE --timeout=180s
-kubectl rollout status deployment/web -n $NAMESPACE --timeout=180s
-
-echo ""
-echo "✅ Deployment complete!"
-echo ""
-echo "📊 Status:"
-kubectl get pods -n $NAMESPACE
-echo ""
-echo "🔗 Services:"
-kubectl get svc -n $NAMESPACE
-echo ""
-echo "🌐 Ingress:"
-kubectl get ingress -n $NAMESPACE
+kubectl -n "$ns" get pods,svc,hpa

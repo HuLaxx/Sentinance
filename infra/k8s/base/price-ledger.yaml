@@ -1,0 +1,79 @@
+# Consumes sentinance.prices.v1 into PostgreSQL. It commits a Kafka offset only
+# after the row is committed, and the table rejects repeated event IDs, so a
+# killed pod causes redelivery rather than loss or duplicates.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: price-ledger
+  labels:
+    app: price-ledger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: price-ledger
+  template:
+    metadata:
+      labels:
+        app: price-ledger
+        sentinance.io/access-postgres: "true"
+        sentinance.io/access-kafka: "true"
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-schema
+          image: sentinance/api
+          command: ["python", "wait_for_schema.py"]
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sentinance-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql+asyncpg://sentinance:$(POSTGRES_PASSWORD)@postgres:5432/sentinance"
+          securityContext: &locked-down
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { memory: "128Mi", cpu: "50m" }
+            limits: { memory: "256Mi", cpu: "500m" }
+      containers:
+        # No HTTP server, so no probes. The process exits when consuming fails
+        # and the kubelet restarts it.
+        - name: price-ledger
+          image: sentinance/api
+          command: ["python", "durable_price_worker.py"]
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sentinance-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql+asyncpg://sentinance:$(POSTGRES_PASSWORD)@postgres:5432/sentinance"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              valueFrom:
+                configMapKeyRef:
+                  name: sentinance-config
+                  key: KAFKA_BOOTSTRAP_SERVERS
+            - name: P1_DURABLE_PRICE_SINK_ENABLED
+              value: "1"
+          securityContext: *locked-down
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "1"

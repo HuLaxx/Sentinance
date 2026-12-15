@@ -1,0 +1,70 @@
+# Test clients for the smoke suite. "toolbox" carries every access label;
+# "outsider" carries none and must be refused by the network policies.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: toolbox
+  namespace: sentinance
+  labels:
+    app: toolbox
+    sentinance.io/access-postgres: "true"
+    sentinance.io/access-redis: "true"
+    sentinance.io/access-kafka: "true"
+    sentinance.io/access-qdrant: "true"
+    sentinance.io/access-api: "true"
+    sentinance.io/access-web: "true"
+spec:
+  enableServiceLinks: false
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 0
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: sentinance/api
+      command: ["sleep", "infinity"]
+      env:
+        - name: KAFKA_BOOTSTRAP_SERVERS
+          value: "kafka:9092"
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { memory: "64Mi", cpu: "50m" }
+        limits: { memory: "384Mi", cpu: "1" }
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: outsider
+  namespace: sentinance
+  labels:
+    app: outsider
+spec:
+  enableServiceLinks: false
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 0
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: sentinance/api
+      command: ["sleep", "infinity"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: { memory: "32Mi", cpu: "10m" }
+        limits: { memory: "128Mi", cpu: "500m" }

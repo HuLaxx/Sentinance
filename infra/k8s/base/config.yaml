@@ -1,0 +1,16 @@
+# Non-secret settings shared by every environment.
+#
+# Deliberately missing: FRONTEND_URL and SENTINANCE_ALLOWED_HOSTS. The API
+# refuses to start in production mode without them, so an overlay that forgets
+# its public host names fails closed instead of serving any Host header.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sentinance-config
+data:
+  SENTINANCE_ENV: "production"
+  API_PORT: "8000"
+  LOG_LEVEL: "info"
+  REDIS_URL: "redis://redis:6379/0"
+  QDRANT_URL: "http://qdrant:6333"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"

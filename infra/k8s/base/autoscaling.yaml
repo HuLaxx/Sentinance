@@ -1,15 +1,17 @@
+# CPU only. The API holds its model libraries and price history in memory
+# whether or not it is busy, so a memory target would scale it out at idle and
+# never back in.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: api-hpa
-  namespace: sentinance
+  name: api
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
     name: api
   minReplicas: 2
-  maxReplicas: 10
+  maxReplicas: 6
   metrics:
     - type: Resource
       resource:
@@ -17,18 +19,11 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
-    - type: Resource
-      resource:
-        name: memory
-        target:
-          type: Utilization
-          averageUtilization: 80
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: web-hpa
-  namespace: sentinance
+  name: web
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
@@ -47,8 +42,7 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: api-pdb
-  namespace: sentinance
+  name: api
 spec:
   minAvailable: 1
   selector:
@@ -58,8 +52,7 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: web-pdb
-  namespace: sentinance
+  name: web
 spec:
   minAvailable: 1
   selector:
