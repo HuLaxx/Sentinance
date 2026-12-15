@@ -150,6 +150,7 @@ k8s-up:
 	docker build -t sentinance/api:kind apps/api
 	docker build -t sentinance/web:kind apps/web
 	kind load docker-image sentinance/api:kind sentinance/web:kind --name sentinance
+	./infra/k8s/overlays/kind/install-metrics-server.sh
 	./infra/k8s/deploy.sh kind
 
 k8s-test:

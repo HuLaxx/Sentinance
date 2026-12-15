@@ -35,14 +35,13 @@ free memory. From the repository root:
 
 ```bash
 make k8s-up      # cluster, images, deploy
+pip install -r infra/k8s/tests/requirements.txt
 make k8s-test    # the same tests CI runs; they delete pods
 make k8s-down    # delete the cluster
 ```
 
 Open the web app with
-`kubectl -n sentinance port-forward svc/web 3000:3000`. The autoscalers show
-`<unknown>` unless you also install metrics-server, as the
-[CI workflow](../../.github/workflows/k8s-kind.yml) does.
+`kubectl -n sentinance port-forward svc/web 3000:3000`.
 
 ## Deploy somewhere real
 
