@@ -1,0 +1,44 @@
+# Throwaway: records how main's manifests and API image behave before the fix.
+name: K8s baseline probe (temporary)
+on:
+  push:
+    branches: ['improve/k8s-baseline-probe-20261215']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    name: Baseline of main on kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build main API image exactly as CI does
+        run: docker build -q -t sentinance/api:latest ./apps/api
+      - name: Can the image start as its own user
+        run: |
+          set +e
+          docker run --rm sentinance/api:latest sh -c 'id; ls -ld /root; python -c "import sys; print(sys.path)"; python -c "import uvicorn"'
+          echo "import exit: $?"
+          docker run --rm -e JWT_SECRET=baseline-probe-not-a-real-secret-000000 -e FRONTEND_URL=https://sentinance.test -e SENTINANCE_ALLOWED_HOSTS=api sentinance/api:latest
+          echo "server exit: $?"
+      - name: Install kind
+        run: |
+          curl -fsSL -o kind https://github.com/kubernetes-sigs/kind/releases/download/v0.31.0/kind-linux-amd64
+          chmod +x kind && sudo mv kind /usr/local/bin/kind
+          kind create cluster --wait 120s
+      - name: Apply main manifests as documented
+        run: |
+          set +e
+          kubectl kustomize infra/k8s | grep -n 'image:'
+          kubectl apply -k infra/k8s; echo "apply exit: $?"
+          sleep 75
+          kubectl get pods,svc,jobs -n sentinance -o wide
+          kubectl get events -n sentinance --field-selector type=Warning | tail -30
+      - name: Apply the Kafka manifest that the kustomization leaves out
+        run: |
+          set +e
+          kubectl apply -f infra/k8s/kafka.yaml
+          sleep 75
+          kubectl get pods -n sentinance -l app=kafka
+          kubectl logs -n sentinance kafka-0 --tail=30
+          kubectl logs -n sentinance kafka-0 --previous --tail=30
