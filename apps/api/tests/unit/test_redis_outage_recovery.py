@@ -6,6 +6,8 @@ same behaviour against a real Redis pod.
 """
 
 import asyncio
+import re
+import socket
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -31,6 +33,39 @@ async def test_client_is_usable_once_redis_appears_after_a_failed_start(monkeypa
         await core_redis.init_redis()
 
     assert await core_redis.get_redis().ping() is True
+
+
+@pytest.mark.asyncio
+async def test_sockets_detect_a_peer_that_vanished_without_closing(monkeypatch):
+    """Inspects a real socket: the options must reach the kernel."""
+
+    async def fake_redis(reader, writer):
+        # One reply per command: the client pipelines its handshake.
+        while data := await reader.read(1024):
+            writer.write(b"+OK\r\n" * len(re.findall(rb"\*\d+\r\n", data)))
+
+    server = await asyncio.start_server(fake_redis, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setenv("REDIS_URL", f"redis://127.0.0.1:{port}/0")
+    await asyncio.wait_for(core_redis.init_redis(), timeout=5)
+    pool = core_redis.get_redis().connection_pool
+    connection = await pool.get_connection("PING")
+    try:
+        sock = connection._writer.transport.get_extra_info("socket")
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) == 1
+        idle, every, count = (
+            sock.getsockopt(socket.IPPROTO_TCP, option)
+            for option in (
+                socket.TCP_KEEPIDLE,
+                socket.TCP_KEEPINTVL,
+                socket.TCP_KEEPCNT,
+            )
+        )
+        assert idle + every * count <= 30
+    finally:
+        await pool.release(connection)
+        await core_redis.close_redis()
+        server.close()
 
 
 @pytest.mark.asyncio

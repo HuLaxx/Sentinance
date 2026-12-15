@@ -11,10 +11,10 @@ API = Path(__file__).resolve().parents[2]
 def parse(text: str) -> dict[str, str]:
     found = {}
     for raw in text.splitlines():
-        line = raw.split("#")[0].strip()
-        if line and not line.startswith("-"):
-            name = re.match(r"[A-Za-z0-9_.-]+", line).group()
-            found[name.lower()] = re.sub(r"\s", "", line).lower()
+        line = re.sub(r"\s", "", raw.split("#")[0]).lower()
+        name = re.match(r"[a-z0-9_.]+[a-z0-9_.-]*", line)
+        if name:  # Skips blank lines and pip options such as --extra-index-url.
+            found[name.group()] = line
     return found
 
 
