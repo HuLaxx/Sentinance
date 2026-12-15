@@ -40,6 +40,8 @@ def server_options(settings: Mapping[str, str]) -> dict[str, Any]:
         "forwarded_allow_ips": trusted_proxy_ips(
             settings.get("SENTINANCE_TRUSTED_PROXY_IPS")
         ),
+        # Long-lived WebSockets must not hold a terminating pod until SIGKILL.
+        "timeout_graceful_shutdown": 15,
     }
 
 
