@@ -17,6 +17,9 @@ spec:
     metadata:
       labels:
         app: kafka
+        # Clients are redirected to the advertised address, kafka:9092, and that
+        # includes the broker's own admin tools.
+        sentinance.io/access-kafka: "true"
     spec:
       # A Service called "kafka" makes Kubernetes inject KAFKA_PORT=tcp://...
       # into pods, and Kafka images read every KAFKA_* variable as broker config.

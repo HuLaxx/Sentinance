@@ -53,16 +53,19 @@ def stored(run_id: str) -> int:
     )
 
 
-def consumer_lag() -> int | None:
+def consumer_lag() -> int:
     out = kubectl(
         "exec", "kafka-0", "--", "/opt/kafka/bin/kafka-consumer-groups.sh",
         "--bootstrap-server", "localhost:9092",
         "--describe", "--group", "sentinance-durable-prices-v1",
     )  # fmt: skip
-    rows = [line.split() for line in out.splitlines() if "sentinance.prices.v1" in line]
+    rows = [
+        line.split() for line in out.splitlines() if " sentinance.prices.v1 " in line
+    ]
     # Columns: GROUP TOPIC PARTITION CURRENT-OFFSET LOG-END-OFFSET LAG ...
+    # The tool exits 0 on errors, so unexpected output has to fail here.
     if len(rows) != 3 or any(not row[5].isdigit() for row in rows):
-        return None
+        raise AssertionError(f"cannot read consumer lag from: {out}")
     return sum(int(row[5]) for row in rows)
 
 
@@ -197,7 +200,10 @@ def test_killing_the_consumer_mid_stream_loses_and_duplicates_nothing():
     wait_until(lambda: stored(run) >= total, timeout=240, what="all rows")
     drained = time.monotonic() - started
     wait_until(
-        lambda: consumer_lag() == 0, timeout=90, what="zero consumer lag", interval=3
+        lambda: (lag := consumer_lag()) == 0 or print("consumer lag", lag),
+        timeout=90,
+        what="zero consumer lag",
+        interval=3,
     )
     distinct = int(
         sql(
