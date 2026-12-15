@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { backendOrigin } from "./backend-origin";
 
 const eventSchema = z.object({
   source: z.string(),
@@ -39,22 +40,13 @@ export async function loadMarketEvidence(
       reason: "Backend not configured. No live or fixture database is connected.",
     };
   }
-  let origin: URL;
-  try {
-    origin = new URL(configuredApiUrl);
-    const local = ["localhost", "127.0.0.1"].includes(origin.hostname);
-    if (
-      origin.username ||
-      origin.password ||
-      (origin.protocol !== "https:" && !(local && origin.protocol === "http:"))
-    ) {
-      return {
-        state: "unavailable",
-        reason: "Backend URL must use HTTPS, except for a local development host.",
-      };
-    }
-  } catch {
-    return { state: "unavailable", reason: "Backend URL is not valid." };
+  const origin = backendOrigin(configuredApiUrl);
+  if (!origin) {
+    return {
+      state: "unavailable",
+      reason:
+        "Backend URL must be valid and use HTTPS, except for a local or in-cluster host.",
+    };
   }
 
   const endpoint = new URL("/api/v1/market-events", origin.origin);
