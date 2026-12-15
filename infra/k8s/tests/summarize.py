@@ -58,7 +58,10 @@ def measurements(data: dict) -> list[str]:
         ("websocket_after_redis_restart", "WebSocket fan-out after Redis was killed"),
     ):
         if r := data.get(key):
-            rows.append((label, f"{r['delivered_to']}/{r['api_pods']} API pods"))
+            result = f"{r['delivered_to']}/{r['api_pods']} API pods"
+            if key == "websocket_after_redis_restart":
+                result += f", listeners back {r['listeners_ready_seconds']} s after"
+            rows.append((label, result))
     if r := data.get("rolling_update"):
         rows.append(
             (

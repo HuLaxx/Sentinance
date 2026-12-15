@@ -263,6 +263,7 @@ def test_postgres_restart_keeps_data_and_takes_the_api_out_of_rotation():
 
 @pytest.mark.parametrize("restart_redis", [False, True], ids=["steady", "restarted"])
 def test_websocket_fanout_reaches_every_api_pod(restart_redis):
+    started = time.monotonic()
     if restart_redis:
         kubectl("delete", "pod", "-l", "app=redis", "--grace-period=0", "--force")
         # Longer than the three retries that used to end the listener for good.
@@ -276,13 +277,19 @@ def test_websocket_fanout_reaches_every_api_pod(restart_redis):
         )  # fmt: skip
         return int(out.split()[-1]) == len(ready_pods("api")) >= 2
 
-    wait_until(every_listener_subscribed, timeout=60, what="API listeners")
+    # A force-deleted pod may not close its sockets; keepalive needs ~20 seconds.
+    wait_until(every_listener_subscribed, timeout=90, what="API listeners")
+    resubscribed = time.monotonic() - started
     ips = [pod["status"]["podIP"] for pod in ready_pods("api")]
     result = in_pod("websocket_fanout.py", f"m-{RUN}-{restart_redis}", *ips)
     assert sorted(result["delivered"]) == sorted(ips)
     assert result["foreign_origin_refused"] is True
     key = "websocket_after_redis_restart" if restart_redis else "websocket"
-    RESULTS[key] = {"api_pods": len(ips), "delivered_to": len(result["delivered"])}
+    RESULTS[key] = {
+        "api_pods": len(ips),
+        "delivered_to": len(result["delivered"]),
+        "listeners_ready_seconds": round(resubscribed, 1),
+    }
 
 
 def test_rolling_update_under_load_drops_no_requests():
