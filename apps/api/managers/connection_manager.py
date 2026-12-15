@@ -19,11 +19,11 @@ class ConnectionManager:
     def __init__(
         self,
         *,
-        max_redis_retries: int = 3,
+        max_redis_retries: int | None = 3,
         retry_base_seconds: float = 0.25,
         retry_cap_seconds: float = 3.0,
     ):
-        if max_redis_retries < 0:
+        if max_redis_retries is not None and max_redis_retries < 0:
             raise ValueError("max_redis_retries must be nonnegative")
         if retry_base_seconds <= 0 or retry_cap_seconds < retry_base_seconds:
             raise ValueError("Redis retry delays must be positive and ordered")
@@ -91,7 +91,10 @@ class ConnectionManager:
             await pubsub.aclose()
 
     async def _supervised_listener(self) -> None:
-        """Bounded exponential recovery; permanent failures remain observable.
+        """Exponential recovery with a capped delay.
+
+        With a retry limit, a permanent failure ends the task and is recorded in
+        listener_failure. With max_redis_retries=None it retries until stopped.
 
         Redis Pub/Sub does not replay events published while disconnected.
         Reconnection restores future fanout, not exactly-once delivery.
@@ -109,7 +112,10 @@ class ConnectionManager:
                 # offline. Never label its task as successfully healthy.
                 failure = RedisError("Redis Pub/Sub stream ended unexpectedly")
 
-            if consecutive_failures >= self.max_redis_retries:
+            if (
+                self.max_redis_retries is not None
+                and consecutive_failures >= self.max_redis_retries
+            ):
                 log.error(
                     "redis_listener_retry_exhausted",
                     attempts=consecutive_failures + 1,
@@ -120,7 +126,8 @@ class ConnectionManager:
             consecutive_failures += 1
             self.listener_retries = consecutive_failures
             delay = min(
-                self.retry_base_seconds * (2 ** (consecutive_failures - 1)),
+                # The exponent is capped so unlimited retries cannot overflow.
+                self.retry_base_seconds * (2 ** min(consecutive_failures - 1, 16)),
                 self.retry_cap_seconds,
             )
             log.warning(
@@ -166,5 +173,6 @@ class ConnectionManager:
         self.listener_ready = False
 
 
-# Global instance
-manager = ConnectionManager()
+# Global instance. It never gives up: nothing restarts the listener, and
+# readiness reports Redis as healthy again after an outage.
+manager = ConnectionManager(max_redis_retries=None)
