@@ -1,0 +1,162 @@
+# Deploys infra/k8s to a disposable kind cluster and tests it: the Kafka to web
+# page path, security controls, pod failures and a rolling update under load.
+# No cloud account, registry push or real credentials.
+name: Kubernetes (kind)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'infra/k8s/**'
+      - 'apps/api/**'
+      - 'apps/web/**'
+      - '.github/workflows/k8s-kind.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/k8s/**'
+      - 'apps/api/**'
+      - 'apps/web/**'
+      - '.github/workflows/k8s-kind.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: k8s-kind-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIND_VERSION: v0.31.0
+  KIND_SHA256: eb244cbafcc157dff60cf68693c14c9a75c4e6e6fedaf9cd71c58117cb93e3fa
+  KUBECONFORM_VERSION: v0.6.7
+  KUBECONFORM_SHA256: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
+  METRICS_SERVER_VERSION: v0.8.0
+  METRICS_SERVER_SHA256: ff64d1a13b9ac3b0635f0dd985815fb44c23eed4706c04e5db1daadf6bc0a83b
+
+jobs:
+  kind:
+    name: Deploy to kind and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/report" "$RUNNER_TEMP/bin"
+          echo "REPORT_DIR=$RUNNER_TEMP/report" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP/bin"
+          curl -fsSL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          curl -fsSL -o kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          curl -fsSL -o metrics-server.yaml "https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml"
+          sha256sum -c - <<SUMS
+          ${KIND_SHA256}  kind
+          ${KUBECONFORM_SHA256}  kubeconform.tgz
+          ${METRICS_SERVER_SHA256}  metrics-server.yaml
+          SUMS
+          tar xzf kubeconform.tgz kubeconform
+          chmod +x kind kubeconform
+          pip install -q -r "$GITHUB_WORKSPACE/infra/k8s/tests/requirements.txt"
+
+      - name: Check manifests without a cluster
+        id: manifests
+        run: |
+          set -o pipefail
+          {
+            python -m pytest -v -c infra/k8s/tests/pytest.ini infra/k8s/tests/test_manifests.py \
+              --junitxml="$REPORT_DIR/manifests.xml"
+            for overlay in kind production; do
+              kubectl kustomize "infra/k8s/overlays/$overlay" \
+                | kubeconform -strict -summary -kubernetes-version 1.33.0
+            done
+          } 2>&1 | tee "$REPORT_DIR/manifests.log"
+
+      - name: Build images
+        id: build
+        run: |
+          set -o pipefail
+          {
+            docker build -t sentinance/api:kind apps/api
+            docker build -t sentinance/web:kind apps/web
+            docker images | grep sentinance
+          } 2>&1 | tee "$REPORT_DIR/build.log"
+
+      - name: Create the cluster and deploy
+        id: deploy
+        run: |
+          set -o pipefail
+          {
+            kind create cluster --config infra/k8s/overlays/kind/cluster.yaml --wait 120s
+            kind load docker-image sentinance/api:kind sentinance/web:kind --name sentinance
+            # kind's kubelet serves a self-signed certificate.
+            sed 's/- --metric-resolution=15s/&\n        - --kubelet-insecure-tls/' \
+              "$RUNNER_TEMP/bin/metrics-server.yaml" | kubectl apply -f -
+            ./infra/k8s/deploy.sh kind
+            kubectl -n sentinance wait --for=condition=Ready pod/toolbox pod/outsider --timeout=120s
+          } 2>&1 | tee "$REPORT_DIR/deploy.log"
+
+      - name: Smoke, security, failure and rollout tests
+        id: cluster
+        env:
+          SENTINANCE_CLUSTER_TESTS: '1'
+        run: |
+          set -o pipefail
+          SENTINANCE_CLUSTER_REPORT="$REPORT_DIR/cluster.json" \
+          python -m pytest -v --durations=0 -c infra/k8s/tests/pytest.ini infra/k8s/tests/test_cluster.py \
+            --junitxml="$REPORT_DIR/cluster.xml" 2>&1 | tee "$REPORT_DIR/cluster.log"
+
+      - name: Redeploy on top of the running release
+        id: redeploy
+        run: |
+          set -o pipefail
+          ./infra/k8s/deploy.sh kind 2>&1 | tee -a "$REPORT_DIR/deploy.log"
+
+      - name: Record cluster state
+        if: always() && steps.deploy.outcome != 'skipped'
+        run: |
+          {
+            kubectl get pods -A -o wide
+            kubectl -n sentinance get events --field-selector type=Warning --sort-by=.lastTimestamp | tail -40
+            for app in price-ledger api web kafka; do
+              echo "--- $app"
+              kubectl -n sentinance logs -l "app=$app" --all-containers --tail=20 --prefix
+            done
+          } > "$REPORT_DIR/state.log" 2>&1 || true
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k8s-kind-evidence
+          path: ${{ env.REPORT_DIR }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Post results to the pull request
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME_MANIFESTS: ${{ steps.manifests.outcome }}
+          OUTCOME_BUILD: ${{ steps.build.outcome }}
+          OUTCOME_DEPLOY: ${{ steps.deploy.outcome }}
+          OUTCOME_CLUSTER: ${{ steps.cluster.outcome }}
+          OUTCOME_REDEPLOY: ${{ steps.redeploy.outcome }}
+        run: |
+          python infra/k8s/tests/summarize.py "$REPORT_DIR" > "$REPORT_DIR/comment.md"
+          gh pr comment "$PR_NUMBER" --body-file "$REPORT_DIR/comment.md"
