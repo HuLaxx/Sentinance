@@ -211,7 +211,9 @@ def test_clients_carry_the_access_label_for_each_host_they_use(docs):
         for host, pattern in {
             "postgres": r"@postgres:5432",
             "redis": r"redis://redis:",
-            "kafka": r"^kafka:9092",
+            # Also matches advertised listeners: a broker, and any admin tool
+            # run beside it, is redirected to that address.
+            "kafka": r"(^|//)kafka:9092",
             "qdrant": r"//qdrant:",
             "api": r"//api:8000",
         }.items():
