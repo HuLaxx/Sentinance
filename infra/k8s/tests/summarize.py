@@ -128,16 +128,17 @@ def main() -> None:
             "Load generator, API and databases share one machine, so these are not "
             "production figures._",
         ]
-    if not ok:
-        for name, lines in (
-            ("manifests.log", 40),
-            ("build.log", 40),
-            ("deploy.log", 120),
-            ("cluster.log", 120),
-            ("state.log", 120),
-        ):
-            if (report / name).exists():
-                out += tail(report / name, lines)
+    for step, name in (
+        ("manifests", "manifests.log"),
+        ("build", "build.log"),
+        ("deploy", "deploy.log"),
+        ("cluster", "cluster.log"),
+        ("redeploy", "deploy.log"),
+    ):
+        if outcomes.get(step) == "failure" and (report / name).exists():
+            out += tail(report / name, 150)
+    if not ok and (report / "state.log").exists():
+        out += tail(report / "state.log", 100)
     print("\n".join(out)[:65000])
 
 
