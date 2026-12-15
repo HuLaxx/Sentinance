@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { backendOrigin } from "./backend-origin";
 
 const metrics = z.object({
   mae: z.number().finite().nonnegative(),
@@ -34,9 +35,8 @@ export async function loadForecastEvidence(
 ): Promise<z.infer<typeof schema> | null> {
   if (!configuredApiUrl) return null;
   try {
-    const url = new URL(configuredApiUrl);
-    const local = ["localhost", "127.0.0.1"].includes(url.hostname);
-    if (url.username || url.password || (url.protocol !== "https:" && !(local && url.protocol === "http:"))) return null;
+    const url = backendOrigin(configuredApiUrl);
+    if (!url) return null;
     const response = await fetchImpl(new URL("/api/v1/forecast-evidence", url.origin), {
       cache: "no-store",
       redirect: "error",
