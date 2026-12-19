@@ -24,7 +24,7 @@
 
 The previous cumulative code revision `fe44c78` passed [463 API tests and full CI](https://github.com/HuLaxx/Sentinance/actions/runs/44816859822), [two complete 9-test dbt builds](https://github.com/HuLaxx/Sentinance/actions/runs/44816859900) and [real Chromium fixture/tamper acceptance](https://github.com/HuLaxx/Sentinance/actions/runs/44816859968). These are **synthetic, CI-local** results, not live exchange or deployed cloud measurements. The most recent branch may contain further changes: verify [PR #35 checks](https://github.com/HuLaxx/Sentinance/pull/35/checks) before treating the latest SHA as green.
 
-The frontend's public Vercel address is not proof of a hosted Kafka/PostgreSQL/backend connection. The LangGraph evidence path runs deterministic citations with **no LLM requests**; other AI/RAG and LSTM modules are optional or experimental. The independent S3/Glue/Athena infrastructure is validated offline only, with no AWS resources provisioned.
+The frontend's public Vercel address is not proof of a hosted Kafka/PostgreSQL/backend connection. The LangGraph evidence path runs deterministic citations with **no LLM requests**; other AI/RAG and LSTM modules are optional or experimental. The independent S3/Glue/Athena infrastructure is validated offline only, with no AWS resources provisioned. The Kinesis → Lambda → S3 landing pipeline is applied by Terraform to **LocalStack in CI only**, never to a real AWS account.
 
 ## 01 / The problem: markets generate noise
 
@@ -111,6 +111,7 @@ This repository includes real implementation code **and** infrastructure that is
 | LSTM prediction / PyTorch | Optional model; mock predictions documented | [Forecasting](apps/api/predictor.py) |
 | PostgreSQL, Qdrant, Kafka, MLflow and Kubernetes | Mix of local/configured integrations, not proof of hosted operation | [Integration status](docs/TECH_STACK.md) · [Infrastructure](infra) |
 | Tests / code coverage | Suites exist; **current pass count and coverage not independently verified here** | [API tests](apps/api/tests) · [Web tests](apps/web/src/__tests__) |
+| AWS landing: Kinesis → Lambda → S3 | Terraform-deployed to LocalStack in CI; 3,000 synthetic events land through the real Lambda and reconcile exactly. Not deployed to AWS | [Design and results](docs/P1_AWS_LANDING_LOCALSTACK.md) · [Terraform](infra/terraform/landing) |
 
 **Testing note:** Historical README figures are not live badges. Run the suites below or review the latest CI results before citing accuracy, latency, pass counts or coverage.
 
@@ -206,4 +207,4 @@ Great technical work is easier to trust when it shows **why** trade-offs were ma
 
 ### Review-only AWS analytics sandbox
 
-The isolated [`infra/terraform/analytics`](infra/terraform/analytics/README.md) root defines limited S3/Glue/Athena/OIDC scaffolding for an opt-in nonproduction review. The parent `infra/terraform/main.tf` is a legacy costly EKS/NAT proposal; it is **not** the recommended default and has not been applied. No live AWS deployment is claimed.
+The isolated [`infra/terraform/analytics`](infra/terraform/analytics/README.md) root defines limited S3/Glue/Athena/OIDC scaffolding for an opt-in nonproduction review. The parent `infra/terraform/main.tf` is a legacy costly EKS/NAT proposal; it is **not** the recommended default and has not been applied. The [`infra/terraform/landing`](infra/terraform/landing/README.md) root (Kinesis, Lambda, S3, SQS, IAM) is applied only to LocalStack in CI. No live AWS deployment is claimed.
