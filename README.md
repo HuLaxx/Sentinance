@@ -109,6 +109,7 @@ This repository includes real implementation code **and** infrastructure that is
 | Gemini / Groq model responses | Provider-dependent; mocked fallback documented | [Stack inventory](docs/TECH_STACK.md) |
 | LangGraph research orchestration | Agent code exists; mock-agent paths documented | [Agent](apps/api/agent.py) |
 | LSTM prediction / PyTorch | Optional model; mock predictions documented | [Forecasting](apps/api/predictor.py) |
+| Spark Structured Streaming OHLCV bars from Kafka (watermarks, late data, exactly-once Parquet sink) | Implemented; CI-verified against a real broker with **synthetic** events; not deployed | [Design and results](docs/P1_SPARK_STREAMING_OHLCV.md) · [Skills evidence](docs/SKILLS_EVIDENCE.md) |
 | PostgreSQL, Qdrant, Kafka, MLflow and Kubernetes | Mix of local/configured integrations, not proof of hosted operation | [Integration status](docs/TECH_STACK.md) · [Infrastructure](infra) |
 | Tests / code coverage | Suites exist; **current pass count and coverage not independently verified here** | [API tests](apps/api/tests) · [Web tests](apps/web/src/__tests__) |
 

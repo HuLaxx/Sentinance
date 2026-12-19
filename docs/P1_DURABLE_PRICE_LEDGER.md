@@ -145,3 +145,9 @@ Still required before P1 is complete:
 Any claims in `docs/data_lineage.md` describing Spark, dbt, Feast, MLflow,
 live exchanges or E2E latency remain **design goals** unless backed by separate
 passing, linked evidence.
+
+**Update, 7 December 2026:** event-time watermarks and late-data handling
+for bar aggregation over this topic are covered by the Spark Structured
+Streaming job in [P1_SPARK_STREAMING_OHLCV.md](P1_SPARK_STREAMING_OHLCV.md)
+(CI-verified, synthetic). Provider sequence gaps, backfills and replay
+windows remain open.
