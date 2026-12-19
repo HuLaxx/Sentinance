@@ -10,7 +10,7 @@
 #   make test       - Run tests
 #   make lint       - Run linters
 
-.PHONY: help dev api web docker-up docker-down docker-logs test lint clean
+.PHONY: help dev api web docker-up docker-down docker-logs test lint clean k8s-up k8s-test k8s-down
 
 # Default target
 help:
@@ -22,6 +22,9 @@ help:
 	@echo "  make docker-up    - Start full Docker stack"
 	@echo "  make docker-down  - Stop Docker stack"
 	@echo "  make docker-logs  - View Docker logs"
+	@echo "  make k8s-up       - Deploy to a local kind cluster"
+	@echo "  make k8s-test     - Test the kind deployment (deletes pods)"
+	@echo "  make k8s-down     - Delete the kind cluster"
 	@echo "  make test         - Run all tests"
 	@echo "  make lint         - Run linters"
 	@echo "  make clean        - Clean build artifacts"
@@ -136,3 +139,23 @@ clean:
 	find . -type d -name ".next" -exec rm -rf {} + 2>/dev/null || true
 	find . -type d -name "node_modules" -exec rm -rf {} + 2>/dev/null || true
 	@echo "Cleaned build artifacts"
+
+# ==========================================
+# KUBERNETES (disposable kind cluster)
+# ==========================================
+
+k8s-up:
+	./infra/k8s/overlays/kind/generate-secrets.sh
+	kind get clusters | grep -qx sentinance || kind create cluster --config infra/k8s/overlays/kind/cluster.yaml --wait 120s
+	docker build -t sentinance/api:kind apps/api
+	docker build -t sentinance/web:kind apps/web
+	kind load docker-image sentinance/api:kind sentinance/web:kind --name sentinance
+	./infra/k8s/overlays/kind/install-metrics-server.sh
+	./infra/k8s/deploy.sh kind
+
+k8s-test:
+	SENTINANCE_CLUSTER_TESTS=1 python -m pytest -v -c infra/k8s/tests/pytest.ini infra/k8s/tests
+
+k8s-down:
+	kind delete cluster --name sentinance
+	rm -f infra/k8s/overlays/kind/secrets.env

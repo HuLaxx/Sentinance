@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 import httpx
 import structlog
+from redis.exceptions import RedisError
 
 from alerts_service import get_alerts_service
 from exchange_connector import get_connector
@@ -94,12 +95,21 @@ async def price_stream_task():
                 )
                 log.info("alert_notification_queued", alert_id=alert.id)
 
-        # Broadcast via Redis (Manager handles the publishing)
-        if prices:
-            await manager.broadcast({"type": "price_update", "prices": prices})
+        # Broadcast via Redis (Manager handles the publishing). A Redis outage
+        # must not end this task: nothing restarts it. Prices are superseded by
+        # the next fetch; alerts stay queued until one publish succeeds.
+        try:
+            if prices:
+                await manager.broadcast({"type": "price_update", "prices": prices})
 
-        while triggered_alerts_queue:
-            notification = triggered_alerts_queue.pop(0)
-            await manager.broadcast(notification)
+            while triggered_alerts_queue:
+                await manager.broadcast(triggered_alerts_queue[0])
+                triggered_alerts_queue.pop(0)
+        except RedisError as exc:
+            log.warning(
+                "price_broadcast_deferred",
+                pending_alerts=len(triggered_alerts_queue),
+                error=str(exc),
+            )
 
         await asyncio.sleep(PRICE_UPDATE_INTERVAL_SECONDS)

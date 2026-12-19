@@ -115,3 +115,6 @@ htmlcov/
 .coverage.*
 coverage.xml
 *.cover
+
+# Kubernetes: generated credentials for the disposable kind cluster
+infra/k8s/overlays/*/secrets.env

@@ -1,0 +1,108 @@
+# One-off setup. Both jobs are idempotent. A finished Job cannot be changed, so
+# deploy.sh deletes them before it applies a new release.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-migrate
+  labels:
+    app: db-migrate
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: db-migrate
+        sentinance.io/access-postgres: "true"
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:16-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -U sentinance -t 2; do sleep 1; done"]
+          securityContext: &locked-down
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { memory: "16Mi", cpu: "10m" }
+            limits: { memory: "64Mi", cpu: "100m" }
+      containers:
+        - name: alembic
+          image: sentinance/api
+          command: ["alembic", "upgrade", "head"]
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sentinance-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: "postgresql+asyncpg://sentinance:$(POSTGRES_PASSWORD)@postgres:5432/sentinance"
+          securityContext: *locked-down
+          resources:
+            requests: { memory: "128Mi", cpu: "100m" }
+            limits: { memory: "512Mi", cpu: "1" }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics
+  labels:
+    app: kafka-topics
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: kafka-topics
+        sentinance.io/access-kafka: "true"
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: create-topics
+          image: apache/kafka:3.9.1
+          env:
+            - name: KAFKA_HEAP_OPTS
+              value: "-Xmx128m"
+            - name: LOG_DIR
+              value: "/tmp/logs"
+          command:
+            - sh
+            - -ec
+            - |
+              topics="/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092"
+              until nc -z -w 2 kafka 9092; do echo "waiting for kafka"; sleep 2; done
+              # Keyed by source:symbol. The durable ledger consumes this topic.
+              $topics --create --if-not-exists --topic sentinance.prices.v1 \
+                --partitions 3 --replication-factor 1 --config retention.ms=604800000
+              for topic in sentinance.prices sentinance.alerts sentinance.news; do
+                $topics --create --if-not-exists --topic "$topic" \
+                  --partitions 1 --replication-factor 1
+              done
+              $topics --describe --topic sentinance.prices.v1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { memory: "192Mi", cpu: "100m" }
+            limits: { memory: "384Mi", cpu: "1" }

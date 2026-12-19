@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Not deployable on its own. An overlay must add the image tags, the public
+# host names and a `sentinance-secrets` Secret (see ../README.md).
+namespace: sentinance
+
+resources:
+  - namespace.yaml
+  - config.yaml
+  - postgres.yaml
+  - redis.yaml
+  - kafka.yaml
+  - qdrant.yaml
+  - migrations.yaml
+  - api.yaml
+  - price-ledger.yaml
+  - web.yaml
+  - autoscaling.yaml
+  - network-policies.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: sentinance
+      app.kubernetes.io/managed-by: kustomize
+    includeTemplates: true

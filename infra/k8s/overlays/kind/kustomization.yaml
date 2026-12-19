@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Disposable cluster for CI and local review. Run generate-secrets.sh first.
+resources:
+  - ../../base
+  - toolbox.yaml
+
+patches:
+  - path: config.yaml
+
+secretGenerator:
+  - name: sentinance-secrets
+    namespace: sentinance
+    envs:
+      - secrets.env
+    options:
+      disableNameSuffixHash: true
+
+images:
+  - name: sentinance/api
+    newTag: kind
+  - name: sentinance/web
+    newTag: kind
