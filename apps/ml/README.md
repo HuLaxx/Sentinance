@@ -4,6 +4,10 @@
 
 This directory contains machine learning models for price prediction and market analysis.
 
+## Walk-forward backtest (CI-verified)
+
+[`backtest/`](backtest) evaluates a PyTorch LSTM against naive, drift and ridge baselines on the pinned 1,000-hour BTCUSDT sample: expanding-window refits, leakage tests and a CI gate. On that sample no model beats the naive last-close forecast. See [docs/P2_LSTM_WALK_FORWARD_BACKTEST.md](../../docs/P2_LSTM_WALK_FORWARD_BACKTEST.md).
+
 ## Models
 
 ### LSTM Price Prediction (`lstm_model.py`)
