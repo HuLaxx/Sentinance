@@ -28,8 +28,13 @@ from google.auth.exceptions import GoogleAuthError
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
-# Reads no environment at import time, so it can precede load_dotenv().
+# These read no environment at import time, so they can precede load_dotenv().
 from http_metrics import RequestMetricsMiddleware
+from runtime_metrics import (
+    freeze_startup_heap,
+    install_gc_pause_metrics,
+    monitor_event_loop_lag,
+)
 
 # Project modules may read environment variables during import.
 # Keep dotenv initialization before importing these modules.
@@ -80,6 +85,9 @@ async def lifespan(app: FastAPI):
     # 2. Start WebSocket Manager Listener (Redis Sub)
     await manager.start_listener()
 
+    # Event-loop lag shows anything that blocks request handling.
+    lag_task = asyncio.create_task(monitor_event_loop_lag())
+
     # 3. Start background price fetching & publishing. Benchmarks and offline
     # runs can switch it off so outbound exchange calls do not add noise.
     stream_task = None
@@ -89,9 +97,14 @@ async def lifespan(app: FastAPI):
     else:
         log.info("price_stream_disabled", reason="SENTINANCE_PRICE_STREAM_ENABLED=0")
 
+    # 4. Exclude the import-time heap from full GC scans (see runtime_metrics).
+    if os.getenv("SENTINANCE_GC_FREEZE", "1") != "0":
+        freeze_startup_heap()
+
     yield
 
     # Shutdown
+    lag_task.cancel()
     if stream_task is not None:
         stream_task.cancel()
     await manager.stop_listener()
@@ -145,6 +158,9 @@ if _allowed_hosts is not None:
 # Added last, so it is the outermost user middleware: the latency it records
 # includes host checks and CORS, and rejected requests are counted too.
 app.add_middleware(RequestMetricsMiddleware)
+
+# GC pause histogram, to explain latency stalls.
+install_gc_pause_metrics()
 
 
 # ============================================

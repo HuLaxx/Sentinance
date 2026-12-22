@@ -11,6 +11,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
+from runtime_metrics import count_new_db_connections
+
 
 def normalize_async_database_url(raw_url: str) -> str:
     """Use the asyncpg dialect for configured PostgreSQL URLs.
@@ -48,6 +50,9 @@ engine = create_async_engine(
     pool_size=10,
     max_overflow=20,
 )
+
+# Count new connections so pool churn under bursts shows in /metrics.
+count_new_db_connections(engine)
 
 # Session factory
 async_session = async_sessionmaker(
