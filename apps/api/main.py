@@ -28,6 +28,9 @@ from google.auth.exceptions import GoogleAuthError
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 
+# Reads no environment at import time, so it can precede load_dotenv().
+from http_metrics import RequestMetricsMiddleware
+
 # Project modules may read environment variables during import.
 # Keep dotenv initialization before importing these modules.
 load_dotenv()
@@ -77,14 +80,20 @@ async def lifespan(app: FastAPI):
     # 2. Start WebSocket Manager Listener (Redis Sub)
     await manager.start_listener()
 
-    # 3. Start background price fetching & publishing
-    stream_task = asyncio.create_task(price_stream_task())
-    log.info("Price streaming service started")
+    # 3. Start background price fetching & publishing. Benchmarks and offline
+    # runs can switch it off so outbound exchange calls do not add noise.
+    stream_task = None
+    if os.getenv("SENTINANCE_PRICE_STREAM_ENABLED", "1") != "0":
+        stream_task = asyncio.create_task(price_stream_task())
+        log.info("Price streaming service started")
+    else:
+        log.info("price_stream_disabled", reason="SENTINANCE_PRICE_STREAM_ENABLED=0")
 
     yield
 
     # Shutdown
-    stream_task.cancel()
+    if stream_task is not None:
+        stream_task.cancel()
     await manager.stop_listener()
     await close_redis()
     log.info("Shutting down Sentinance API...")
@@ -132,6 +141,10 @@ app.add_middleware(
 # inferred from X-Forwarded-Host or other untrusted browser headers.
 if _allowed_hosts is not None:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(_allowed_hosts))
+
+# Added last, so it is the outermost user middleware: the latency it records
+# includes host checks and CORS, and rejected requests are counted too.
+app.add_middleware(RequestMetricsMiddleware)
 
 
 # ============================================
