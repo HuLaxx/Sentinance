@@ -27,6 +27,7 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.auth.exceptions import GoogleAuthError
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
 
 # These read no environment at import time, so they can precede load_dotenv().
 from http_metrics import RequestMetricsMiddleware
@@ -97,7 +98,18 @@ async def lifespan(app: FastAPI):
     else:
         log.info("price_stream_disabled", reason="SENTINANCE_PRICE_STREAM_ENABLED=0")
 
-    # 4. Exclude the import-time heap from full GC scans (see runtime_metrics).
+    # 4. Open the database pool before traffic arrives, so the first burst
+    # does not pay for connection set-up (docs/P5_API_LATENCY_BENCHMARK.md).
+    if os.getenv("DB_POOL_WARM", "1") != "0":
+        from database import warm_pool
+
+        try:
+            warmed = await warm_pool()
+            log.info("db_pool_warmed", connections=warmed)
+        except (SQLAlchemyError, OSError, TimeoutError) as exc:
+            log.warning("db_pool_warm_failed", error=type(exc).__name__)
+
+    # 5. Exclude the import-time heap from full GC scans (see runtime_metrics).
     if os.getenv("SENTINANCE_GC_FREEZE", "1") != "0":
         freeze_startup_heap()
 
