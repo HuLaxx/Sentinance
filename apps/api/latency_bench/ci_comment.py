@@ -69,6 +69,37 @@ def load_json(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def details(summary: str, body: str) -> list[str]:
+    return [
+        f"<details><summary>{summary}</summary>",
+        "",
+        "```",
+        body,
+        "```",
+        "",
+        "</details>",
+        "",
+    ]
+
+
+def step_windows(bench: dict[str, Any] | None) -> list[str]:
+    """When each step ran and when its worst request was due."""
+    if bench is None:
+        return []
+    rows = ["scenario           mode    rps  window (UTC)                 worst due at"]
+    for scenario in bench.get("results", []):
+        for step in scenario["steps"]:
+            start, end = step.get("window_utc", ["?", "?"])
+            rate = step["target_rps"]
+            rows.append(
+                f"{scenario['scenario']:<18} {step['mode']:<6} "
+                f"{'-' if rate is None else f'{rate:g}':>5}  "
+                f"{start[11:23]}–{end[11:23]}  "
+                f"+{step.get('worst_due_at_s', '?')} s"
+            )
+    return details("Step windows and when the worst request was due", "\n".join(rows))
+
+
 def compose(report_dir: Path, env: dict[str, str]) -> str:
     steps = outcomes(env)
     failed = [name for name, value in steps.items() if value == "failure"]
@@ -126,21 +157,19 @@ def compose(report_dir: Path, env: dict[str, str]) -> str:
     bench = report_dir / "bench.md"
     if bench.exists():
         lines += ["#### Open-loop latency", "", bench.read_text().strip(), ""]
+    lines += step_windows(load_json(report_dir / "bench.json"))
+    pg_stats = report_dir / "pg_stats.txt"
+    if pg_stats.exists():
+        lines += details(
+            "Database vacuum, analyze and checkpoint activity",
+            pg_stats.read_text(errors="replace").strip(),
+        )
     if failed:
         lines += ["#### Log tails", ""]
         for name in LOGS:
             path = report_dir / name
             if path.exists():
-                lines += [
-                    "<details><summary>" + name + "</summary>",
-                    "",
-                    "```",
-                    tail(path),
-                    "```",
-                    "",
-                    "</details>",
-                    "",
-                ]
+                lines += details(name, tail(path))
     return "\n".join(lines).rstrip() + "\n"
 
 

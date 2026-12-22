@@ -32,6 +32,29 @@ def write_artifacts(tmp_path):
         )
     )
     (tmp_path / "bench.md").write_text("| table |\n")
+    (tmp_path / "bench.json").write_text(
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "scenario": "market_events",
+                        "steps": [
+                            {
+                                "mode": "open",
+                                "target_rps": 200.0,
+                                "window_utc": [
+                                    "2026-12-22T21:08:01.123+00:00",
+                                    "2026-12-22T21:08:16.456+00:00",
+                                ],
+                                "worst_due_at_s": 7.25,
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+    )
+    (tmp_path / "pg_stats.txt").write_text("== before\nlast_autovacuum | 21:07:59\n")
     (tmp_path / "bench.log").write_text("\n".join(f"line {i}" for i in range(100)))
 
 
@@ -52,6 +75,8 @@ def test_success_comment_has_results_and_no_log_tails(tmp_path):
     assert "500,000 events across 2 symbols" in text
     assert "Limit → Index Scan (ix_symbol_time)" in text
     assert "| table |" in text
+    assert "market_events      open     200  21:08:01.123–21:08:16.456  +7.25 s" in text
+    assert "last_autovacuum | 21:07:59" in text
     assert "Log tails" not in text
 
 

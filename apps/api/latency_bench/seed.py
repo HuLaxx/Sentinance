@@ -176,7 +176,17 @@ async def seed_ledger(
             columns=list(COLUMNS),
         )
         copy_s = time.perf_counter() - started
-        await conn.execute(f"ANALYZE {TABLE}")
+        # Settle the database before anything is measured. After a bulk load,
+        # autovacuum's insert threshold schedules a VACUUM of the whole table
+        # within a minute or so (seen locally 17 s after seeding), and the
+        # load's dirty pages wait for a checkpoint. Doing both now keeps that
+        # work out of the benchmark window.
+        await conn.execute(f"VACUUM (ANALYZE) {TABLE}")
+        checkpointed = True
+        try:
+            await conn.execute("CHECKPOINT")
+        except asyncpg.InsufficientPrivilegeError:
+            checkpointed = False
         rows = await conn.fetchval(f"SELECT count(*) FROM {TABLE}")
         sql = endpoint_sql("BTCUSDT", 20)
         raw = await conn.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}")
@@ -192,6 +202,8 @@ async def seed_ledger(
         "symbols": names,
         "copy_seconds": round(copy_s, 3),
         "copy_rows_per_s": round(total / copy_s, 1) if copy_s > 0 else None,
+        "vacuumed_and_analyzed": True,
+        "checkpointed": checkpointed,
         "query": sql,
         "plan": plan,
     }

@@ -117,6 +117,10 @@ jobs:
             --baseline "$RUNNER_TEMP/evidence_agent_base.py" --manifest "$REPORT_DIR/seed.json" \
             --rounds 10 --calls 100 --output "$REPORT_DIR/agent_ab.json" 2>&1 | tee "$REPORT_DIR/compare.log"
 
+      - name: Database activity before the benchmark
+        if: steps.seed.outcome == 'success'
+        run: bash latency_bench/pg_activity.sh "before the benchmark" >> "$REPORT_DIR/pg_stats.txt"
+
       - name: Start the API (uvicorn, 1 worker)
         id: server
         continue-on-error: true
@@ -143,6 +147,10 @@ jobs:
             --slo latency_bench/slo.json \
             --output "$REPORT_DIR/bench.json" --markdown "$REPORT_DIR/bench.md" \
             2>&1 | tee "$REPORT_DIR/bench.log"
+
+      - name: Database activity after the benchmark
+        if: always() && steps.seed.outcome == 'success'
+        run: bash latency_bench/pg_activity.sh "after the benchmark" >> "$REPORT_DIR/pg_stats.txt"
 
       - name: Upload benchmark evidence
         if: always()

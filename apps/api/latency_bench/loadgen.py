@@ -85,6 +85,11 @@ class RunResult:
             "error_rate": round(error_count / len(samples), 6),
             "achieved_rps": round(len(samples) / elapsed, 2),
             "elapsed_s": round(elapsed, 3),
+            # When the worst request was due, from the step's first due time:
+            # lines a stall up with server or database activity.
+            "worst_due_at_s": round(
+                max(samples, key=lambda s: s.latency).intended - first, 3
+            ),
             "latency_ms": summarize_ms(s.latency for s in samples),
             "service_ms": summarize_ms(s.service_time for s in samples),
             "dispatch_lag_ms": lag,

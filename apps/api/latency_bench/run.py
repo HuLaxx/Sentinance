@@ -16,6 +16,7 @@ import os
 import platform
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,10 @@ from latency_bench.stats import (
 
 METRIC = "sentinance_http_request_duration_seconds"
 SETTLE_S = 0.1
+
+
+def utc_now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,7 @@ async def run_step(
     duration_s: float,
 ) -> dict[str, Any]:
     url = base_url + scenario.path
+    window_start = utc_now()
     # The server records a request just after its last byte is sent, so a
     # scrape straight after the previous step can miss its final requests.
     await asyncio.sleep(SETTLE_S)
@@ -113,6 +119,7 @@ async def run_step(
     server = server_view(before, after)
     summary["server"] = server
     summary["reconciled"] = server["count"] == summary["responses"]
+    summary["window_utc"] = [window_start, utc_now()]
     return summary
 
 
