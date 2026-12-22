@@ -1,0 +1,9 @@
+{
+  "description": "CI latency objectives for a single uvicorn worker on a shared GitHub-hosted runner, synthetic data. Thresholds are regression guards set from measured runs with headroom for runner noise, not production SLOs.",
+  "require_reconciliation": true,
+  "objectives": [
+    {"scenario": "health_live", "rate": 200, "p99_ms": 25, "max_error_rate": 0.0},
+    {"scenario": "market_events", "rate": 200, "p99_ms": 60, "max_error_rate": 0.0},
+    {"scenario": "forecast_evidence", "rate": 100, "p99_ms": 60, "max_error_rate": 0.0}
+  ]
+}

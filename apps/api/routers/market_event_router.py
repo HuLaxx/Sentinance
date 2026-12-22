@@ -9,7 +9,7 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +51,21 @@ def format_market_event(row: RawKafkaPriceEvent, now: datetime) -> dict:
     }
 
 
+def latest_events_statement(
+    symbol: str, limit: int
+) -> Select[tuple[RawKafkaPriceEvent]]:
+    """The endpoint's query, shared with the benchmark's query-plan check."""
+    return (
+        select(RawKafkaPriceEvent)
+        .where(RawKafkaPriceEvent.symbol == symbol)
+        .order_by(
+            RawKafkaPriceEvent.observed_at.desc(),
+            RawKafkaPriceEvent.offset.desc(),
+        )
+        .limit(limit)
+    )
+
+
 @router.get("/api/v1/market-events")
 async def market_events(
     session: Annotated[AsyncSession, Depends(get_db)],
@@ -59,17 +74,7 @@ async def market_events(
 ) -> dict:
     """Return a bounded latest-event slice with explicit origin and staleness."""
     try:
-        rows = (
-            await session.scalars(
-                select(RawKafkaPriceEvent)
-                .where(RawKafkaPriceEvent.symbol == symbol)
-                .order_by(
-                    RawKafkaPriceEvent.observed_at.desc(),
-                    RawKafkaPriceEvent.offset.desc(),
-                )
-                .limit(limit)
-            )
-        ).all()
+        rows = (await session.scalars(latest_events_statement(symbol, limit))).all()
     except SQLAlchemyError as exc:
         log.error("market_event_ledger_read_failed", error=type(exc).__name__)
         raise HTTPException(
