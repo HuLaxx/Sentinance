@@ -111,6 +111,7 @@ This repository includes real implementation code **and** infrastructure that is
 | LSTM prediction / PyTorch | Optional model; mock predictions documented | [Forecasting](apps/api/predictor.py) |
 | PostgreSQL, Qdrant, Kafka, MLflow and Kubernetes | Mix of local/configured integrations, not proof of hosted operation | [Integration status](docs/TECH_STACK.md) · [Infrastructure](infra) |
 | Tests / code coverage | Suites exist; **current pass count and coverage not independently verified here** | [API tests](apps/api/tests) · [Web tests](apps/web/src/__tests__) |
+| API latency (p50/p95/p99) | Open-loop benchmark of the real API on PostgreSQL and Redis in CI, gated on p99 and errors; **synthetic data, one uvicorn worker on a shared runner, not production capacity** | [Benchmark and findings](docs/P5_API_LATENCY_BENCHMARK.md) · [Workflow](.github/workflows/api-latency-benchmark.yml) |
 
 **Testing note:** Historical README figures are not live badges. Run the suites below or review the latest CI results before citing accuracy, latency, pass counts or coverage.
 
@@ -169,6 +170,8 @@ npm run test -- --run
 ```
 
 Tests have not been executed as part of this presentation-only README update. Do not treat the commands as a verified green build.
+
+The API latency benchmark (open loop, reconciled against the server's own `/metrics`) can be run locally. See [docs/P5_API_LATENCY_BENCHMARK.md](docs/P5_API_LATENCY_BENCHMARK.md#reproduce-locally).
 
 ## 07 / Engineering decisions
 

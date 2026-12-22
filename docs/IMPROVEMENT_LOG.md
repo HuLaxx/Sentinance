@@ -1,0 +1,352 @@
+# Improvement log
+
+Each entry records one scheduled improvement: what changed, the evidence for
+it, and an honest status. Statuses are **COMPLETED & VERIFIED**,
+**IMPLEMENTED BUT NOT VERIFIED** and **BLOCKED**. Numbers come only from runs
+that were actually executed, and synthetic data is labelled as synthetic.
+For the skill-by-skill view, see [SKILLS_EVIDENCE.md](SKILLS_EVIDENCE.md).
+
+Work before this log started is summarised in the
+[evidence register](EVIDENCE_REGISTER.md). That work includes the stacked
+P0–P3 PRs integrated in #38, the Docker images and the RAG retrieval
+evaluation (#41).
+
+Each improvement is its own PR against `main`, and PRs can merge in any
+order. Every PR carries this whole file, so a merge conflict here is resolved
+by keeping all the entries.
+
+---
+
+## 2026-12-07: Spark Structured Streaming OHLCV over Kafka (backlog item 1)
+
+**PR:** [#45](https://github.com/HuLaxx/Sentinance/pull/45) ·
+**Design and results:** [P1_SPARK_STREAMING_OHLCV.md](P1_SPARK_STREAMING_OHLCV.md)
+
+**What changed**
+
+- Added `apps/spark/price_stream_ohlcv.py`, a Spark 3.5 Structured Streaming
+  job over `sentinance.prices.v1`. It produces event-time one-minute OHLCV bars
+  with VWAP and tick count, using a 2-minute watermark. It also adds
+  watermark-bounded de-duplication of republished events, a RocksDB state
+  store, a Parquet file sink with checkpointed Kafka offsets (exactly-once
+  output across restarts), and a quarantine query for contract violations.
+- Added `apps/spark/ohlcv_reference.py`, an independent pure-Python model that
+  the Spark output is reconciled against.
+- Added `apps/spark/benchmark_streaming.py`, a 100k-event synthetic benchmark
+  that fails unless every bar reconciles and no rows are dropped by the
+  watermark.
+- Added the `P1 Spark Streaming` workflow. It runs Kafka 3.9.1, Java 17 and
+  PySpark 3.5.3, runs the tests and the benchmark, and posts the results to
+  the PR. On failure the comment includes the log tails.
+
+**Evidence** (CI [run 47740140019](https://github.com/HuLaxx/Sentinance/actions/runs/47740140019), commit `39ef766`, `ubuntu-latest` 4 vCPU)
+
+- **Tests:** 42 passed, 0 failed, 0 skipped. The real-broker tests cover:
+  - a tick behind the watermark is dropped and counted;
+  - an out-of-order tick within the allowance is kept;
+  - duplicates count once;
+  - a restart from the checkpoint reads only new offsets and emits no
+    duplicate bars;
+  - four poison records are quarantined with distinct reasons.
+- **Benchmark (synthetic):** 100,010 events, 170 of 170 bars reconciled, 0
+  watermark drops. Throughput was 5,484 events/s in steady state and 3,600
+  events/s including start-up. Micro-batch latency was p50 3.2 s and p95 8.9 s
+  for 20k-event batches on `local[*]`. Runner noise is large: the first run
+  measured 9,293 events/s.
+- **Reproduction:** run [47740775495](https://github.com/HuLaxx/Sentinance/actions/runs/47740775495) on commit `82850cf` reproduced 42/42 tests
+  and 170/170 reconciled bars with 0 drops, at 8,689 events/s steady state.
+- **Finding:** the first run published unkeyed events. Sticky partitioning
+  skewed event time across partitions, so the global watermark dropped the
+  slower partitions' rows and only 120 of 170 bars were emitted. Keying by
+  `source:symbol`, as the production producer already does, fixed it. The
+  unkeyed run remains in CI as a labelled diagnostic and dropped 15,734 rows
+  in run 47740140019.
+- **Unrelated, pre-existing check:** `npm audit (production + all)` failed on
+  this PR, which does not touch `apps/web`. The same check passed on
+  2026-11-25, which suggests a newly published advisory. It was not
+  investigated in this PR.
+
+**Status: COMPLETED & VERIFIED** (CI, synthetic data, single-machine Spark).
+The job is not deployed and is not connected to live exchange data.
+
+**Next:** backlog item 2, an LSTM walk-forward backtest against a naive
+baseline with MAE and RMSE on a documented sample dataset.
+
+---
+
+## 2026-12-08: LSTM walk-forward backtest against naive baselines (backlog item 2)
+
+**PR:** [#47](https://github.com/HuLaxx/Sentinance/pull/47) (branch `improve/lstm-walk-forward-20261208`) ·
+**Design and results:** [P2_LSTM_WALK_FORWARD_BACKTEST.md](P2_LSTM_WALK_FORWARD_BACKTEST.md)
+
+**What changed**
+
+- Added `apps/ml/backtest/`, a walk-forward harness on the pinned 1,000-hour
+  BTCUSDT sample (SHA-256 checked). It refits every 48 hours on an expanding
+  window and tests the last 336 hours. It reports MAE, RMSE, MAPE,
+  directional accuracy and a Diebold-Mariano test against naive.
+- Added a real `torch.nn.LSTM` forecaster. Scaling uses training data only,
+  early stopping uses a chronological validation tail, and the model is then
+  refitted on the full window. Training is deterministic.
+- Added naive, drift and ridge-autoregression baselines on the same windows.
+- Added the `P2 LSTM Walk-Forward Backtest` workflow. It installs CPU PyTorch
+  2.5.1, runs the tests with coverage and the three-seed gated backtest, then
+  reruns seed 0 in a fresh process, which must produce identical forecasts.
+  Results and log tails are posted to the PR.
+
+**Evidence** (CI [run 48157028314](https://github.com/HuLaxx/Sentinance/actions/runs/48157028314), commit `8544ab4`, historical sample)
+
+- **Tests:** 27 passed, 0 failed, 0 skipped. Line coverage of
+  `apps/ml/backtest` was 99%. The tests include look-ahead checks with
+  control and boundary cases, an independent recomputation of the naive
+  metrics, and LSTM learning tests on AR(1) and nonlinear synthetic signals.
+- **Backtest:** naive MAE 195.50 and RMSE 288.77 USD.
+  - The LSTM averaged MAE 196.45 ± 0.70 and RMSE 289.44 ± 0.52 over 3 seeds.
+  - Ridge scored MAE 195.84 and RMSE 289.39.
+  - Every Diebold-Mariano p-value was above 0.26.
+  - **No model beats naive on this sample**, and the result is reported as
+    such.
+- **Repeatability:** the seed-0 rerun in a fresh process produced 336 of 336
+  identical forecasts. A second CI run,
+  [48157839774](https://github.com/HuLaxx/Sentinance/actions/runs/48157839774)
+  on commit `56aa344`, reproduced every metric exactly and passed 27 of 27
+  tests. The baseline numbers also reproduce exactly on a different machine
+  and Python version.
+- **Unrelated, pre-existing check:** `npm audit (production + all)` fails on
+  `main` too, with a critical `cross-spawn` advisory in a dev dependency
+  (run 47742596537). It is not addressed here.
+- **Access:** opening the pull request through the API was refused in the
+  2026-12-08 run. The branch was pushed and CI ran on the push. The PR was
+  opened unchanged as #47 on 2026-12-11.
+
+**Status: COMPLETED & VERIFIED** (CI, one fixed historical sample). The
+serving path is still the documented mock, and no model is deployed or
+registered.
+
+**Next:** backlog item 3, landing price events in S3 (and optionally Kinesis)
+through LocalStack, tested in CI.
+
+---
+
+## 2026-12-11: AWS landing via LocalStack, Kinesis → Lambda → S3 deployed by Terraform (backlog item 3)
+
+**PR:** [#48](https://github.com/HuLaxx/Sentinance/pull/48) ·
+**Design and results:** [P1_AWS_LANDING_LOCALSTACK.md](P1_AWS_LANDING_LOCALSTACK.md)
+
+**What changed**
+
+- Added `apps/aws_landing/`:
+  - a Lambda handler and pure landing logic. Records are checked against the
+    shared price contract, partitioned by event time, written as
+    content-addressed gzip NDJSON (idempotent on replay) and quarantined with
+    reasons. The handler returns `batchItemFailures` from the lowest
+    sequence number not landed, per shard.
+  - a Kinesis producer keyed `source:symbol` that retries only the failed
+    entries.
+  - a reader that reconciles the landing zone against what was published.
+- Added `infra/terraform/landing/`:
+  - a Kinesis stream;
+  - a Lambda function (python3.12);
+  - an event source mapping with ReportBatchItemFailures, bisect, 3 retries
+    and a maximum record age;
+  - an SQS on-failure destination;
+  - a private, versioned, encrypted, TLS-only, lifecycled S3 bucket;
+  - a least-privilege IAM role.
+- Added the `P1 AWS Landing (LocalStack)` workflow, on LocalStack 4.12:
+  1. unit tests and real-API integration tests;
+  2. `terraform fmt`, `validate` and `apply` **to LocalStack only**, with a
+     guard against non-local endpoints;
+  3. e2e tests on the deployed Lambda;
+  4. a reconciled benchmark;
+  5. `terraform destroy`.
+
+  The results and log tails are posted to the PR.
+
+**Evidence** (CI [run 48872702546](https://github.com/HuLaxx/Sentinance/actions/runs/48872702546), commit `1624d95`, synthetic events, emulator on `ubuntu-latest` 4 vCPU)
+
+- **Tests:**
+  - Unit plus LocalStack integration: 29 passed, 0 failed, 0 skipped.
+  - Deployed-Lambda e2e: 3 passed.
+  - Line coverage was 94.7%: `landing.py` 99% and `handler.py` 87%.
+- **Terraform:** `fmt -check`, `validate` and `apply` succeeded against
+  LocalStack. Nothing was applied to AWS.
+- **Benchmark, in-process handler on real Kinesis and S3 APIs:** 20,000
+  events reconciled 20,000/20,000 with 0 missing, 0 mismatched, 0 misplaced
+  and 0 duplicates. The handler landed 7,017 events/s, with batch latency
+  p50/p95/p99 of 12.7/20.6/24.7 ms.
+- **Benchmark, deployed Lambda through the event source mapping:** 3,000
+  events reconciled 3,000/3,000. The first object was visible after 2.8 s and
+  all events had landed after 37.1 s, which is dominated by Lambda container
+  start-up in the emulator.
+- **Producer throughput on the emulator was inconsistent.** Phase 1 measured
+  319 events/s, while Phase 2 published 3,000 events in 2.67 s. No producer
+  throughput claim is made.
+- **First CI attempt:** tests, apply and e2e all passed. The benchmark failed
+  on import, because `apps/api` was not on its path when it ran as a script.
+  This was fixed in `1624d95`.
+- **Unrelated, pre-existing check:** `npm audit (production + all)` still
+  fails, as it does on `main`.
+
+**Status: COMPLETED & VERIFIED** (CI on LocalStack, synthetic events). AWS
+IAM enforcement and KMS stream encryption are not exercised by the emulator.
+Nothing has been deployed to a real AWS account, and the live source worker
+does not publish to Kinesis yet.
+
+**Next:** backlog item 4, deploying `infra/k8s` to a kind cluster in CI with
+a smoke test.
+
+---
+
+## 2026-12-15: Kubernetes deployed to kind in CI, with failure and rollout tests (backlog item 4)
+
+**PR:** [#50](https://github.com/HuLaxx/Sentinance/pull/50) ·
+**Design and results:** [P4_KUBERNETES_KIND.md](P4_KUBERNETES_KIND.md)
+
+**What changed**
+
+- Restructured `infra/k8s` into a Kustomize base with `kind` and `production`
+  overlays. Added migration and topic Jobs, the durable price consumer, network
+  policies, restricted pod security and a `deploy.sh` that fails when a rollout
+  does.
+- Fixed the API container image, which could not start: its packages were
+  unreadable by its own user, and its requirements file was incomplete.
+- Fixed Redis recovery in the API: starting before Redis, surviving an outage,
+  and noticing a peer that vanished. Stopped logging the Redis URL.
+- Added `wait_for_schema.py`, which holds pods back until migrations have run.
+- Let the web server call one named in-cluster backend over HTTP.
+- Added the `Kubernetes (kind)` workflow, which deploys, tests and redeploys, and
+  posts the results to the PR.
+
+**Evidence** (CI [run 49655091422](https://github.com/HuLaxx/Sentinance/actions/runs/49655091422), commit `fbe926d`, single-node kind on a GitHub-hosted runner, synthetic events)
+
+- **Before:** on `main`, 0 of 4 application pods started
+  ([run 49642380399](https://github.com/HuLaxx/Sentinance/actions/runs/49642380399)).
+- **Tests:** 13 of 13 cluster tests and 26 of 26 manifest checks passed.
+- **Consumer force-deleted mid-stream:** 3,300 events published, including 300
+  repeated IDs. 3,000 rows stored, 0 missing, 0 duplicated.
+- **PostgreSQL restart:** 3,001 rows kept. 200 events published during the
+  outage were all stored within 19.2 s.
+- **Rolling update under load:** 8,807 requests, 0 failed, p50/p95/p99
+  8.2/44.9/95.0 ms.
+- **API suite:** 490 passed and 6 skipped in CI with 71% line coverage, including
+  15 new tests. Web suite: 26 passed,
+  including 4 new tests.
+- **CI attempts:** three runs failed before this one. They exposed the missing
+  `PyJWT`, a network policy that blocked Kafka's own tools, and the dead-socket
+  listener. Each was fixed at its cause.
+- **Pre-existing check:** `npm audit (production + all)` fails on `main`. The
+  cause is new `cross-spawn` advisories, and
+  [#49](https://github.com/HuLaxx/Sentinance/pull/49) fixes it separately.
+
+**Status: COMPLETED & VERIFIED** (CI on kind, synthetic events). Nothing is
+deployed to a hosted cluster. Ingress, TLS, multi-node behaviour and scale-out
+are not tested.
+
+**Next:** backlog item 5, an API latency benchmark with p50, p95 and p99 at
+controlled request rates.
+
+---
+
+## 2026-12-22: API latency benchmark, p50/p95/p99 gated in CI (backlog item 5)
+
+**PR:** [#52](https://github.com/HuLaxx/Sentinance/pull/52) ·
+**Design and results:** [P5_API_LATENCY_BENCHMARK.md](P5_API_LATENCY_BENCHMARK.md)
+
+**What changed**
+
+- Added `apps/api/latency_bench/`:
+  - an **open-loop** load generator. Latency is measured from each request's
+    due time, so there is no coordinated omission. It also has a closed-loop
+    peak mode.
+  - a small HTTP/1.1 keep-alive client on asyncio streams. It replaced httpx,
+    whose pool recovered from a 0.5 s server stall at 100 ms to over 1 s per
+    request and capped throughput at ~760 rps, against ~8,400 with the raw
+    client (local, 2 CPUs).
+  - per-step **reconciliation**: the server's `/metrics` histogram must count
+    exactly the responses the client received.
+  - a gate (`slo.json`) on p99, error rate, achieved rate and generator lag.
+  - per-step diagnostics: GC pauses, event-loop lag, new database
+    connections, the step's UTC window and when its worst request was due.
+  - a COPY seeder for 500,000 synthetic events, with an `EXPLAIN ANALYZE`
+    check that the endpoint's exact query uses its index.
+  - an in-process A/B of the evidence workflow, base against head.
+- Fixed what the benchmark exposed:
+  - **Request latency was never recorded.** The histogram was defined but not
+    observed. A route-template ASGI middleware now records it.
+  - **The forecast-evidence LangGraph was compiled on every request.** It is
+    now compiled once per process, which is about 2× faster with identical
+    output.
+  - **The database pool filled lazily, on the event loop, during bursts.** It
+    caused a 0.3–0.6 s stall once per process, plus overflow churn. The pool
+    is now a fixed 20 connections, opened at startup.
+  - **Full GC scans of the ~160k-object import heap.** The heap is now frozen
+    with `gc.freeze()` after startup.
+- Added the metrics `sentinance_gc_pause_seconds`,
+  `sentinance_event_loop_lag_seconds` and
+  `sentinance_db_connections_opened_total`.
+- Added the switches `SENTINANCE_PRICE_STREAM_ENABLED`,
+  `SENTINANCE_GC_FREEZE`, `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` and
+  `DB_POOL_WARM`.
+- Added the `API Latency Benchmark` workflow. It runs PostgreSQL 16 and
+  Redis 7 as service containers and uvicorn with one worker. It runs two
+  ungated controls in the same job, and posts results and log tails to the
+  PR.
+
+**Evidence** (CI [run 51181563208](https://github.com/HuLaxx/Sentinance/actions/runs/51181563208), commit `233043e`, synthetic data, one 4-CPU runner shared by the generator and the server)
+
+- **Tests:** the benchmark job ran 72 passed, 0 failed, 0 skipped, with 76.3%
+  line coverage of the benchmark and metrics modules. The uncovered lines are
+  mostly the CLI entry points, which the workflow runs. The `Test API` job
+  passed on the same commit. Locally the full API suite gave 545 passed, with
+  1 pre-existing failure that needs PyTorch, which was not installed locally.
+- **Gate passed:**
+
+  | Scenario at rate | p99 | Objective |
+  | --- | ---: | ---: |
+  | `health_live`@200 rps | 1.25 ms | ≤ 25 ms |
+  | `market_events`@200 rps | 2.78 ms | ≤ 60 ms |
+  | `forecast_evidence`@100 rps | 4.15 ms | ≤ 60 ms |
+
+  Every objective also had 0 errors, and every step reconciled.
+- **Highest open-loop rate held** with p99 ≤ 100 ms:
+  - `health_live`: 800 rps (p99 1.21 ms);
+  - `market_events`: 800 rps (p99 8.52 ms);
+  - `forecast_evidence`: 400 rps (p99 30.3 ms).
+- **Closed-loop peaks:** 17,216 rps, 1,060 rps and 536 rps respectively.
+- **Controls in the same run:**
+  - The previous lazy 10 + 20 pool opened 12 connections at 100 rps, where
+    p99 rose to 44.5 ms (max 170 ms). The new pool opened 0 in every step.
+  - With the GC freeze off, the closed-loop step's 12 gen-2 pauses cost
+    911.7 ms and p99 was 89.5 ms. With the freeze on, they cost 12.2 ms and
+    p99 was 23.4 ms.
+- **Evidence workflow A/B:** median 2.55 → 1.24 ms, identical output. The
+  speedup was 1.98–2.06× in all five runs.
+- **Query plan:** Index Scan on `ix_raw_kafka_price_symbol_time` over 500,000
+  rows, in 0.09 ms.
+- **CI attempts:** five runs; the gate failed in three of them, each because
+  of a real stall:
+  1. 551 ms at 200 rps;
+  2. 285 ms, with autovacuum ruled out by statistics;
+  3. 630 ms, with 30 new pool connections in the stalled step.
+
+  The pool warm-up fixed the cause. Runner speed varies a lot (closed-loop
+  peak 6,846–17,216 rps), so changes are compared with their controls in the
+  same run.
+- **Reproduction:** [run 51185045350](https://github.com/HuLaxx/Sentinance/actions/runs/51185045350)
+  on a later commit with the same code passed the gate again (p99 1.63, 3.65
+  and 3.95 ms). In it:
+  - `market_events` at 800 rps had p99 19.2 ms with 0 new connections;
+  - the lazy-pool control at 800 rps had p99 703 ms with 65 new
+    connections;
+  - the GC-off control's closed-loop gen-2 pauses cost 488 ms, against
+    9.5 ms with the freeze.
+- **Unrelated, pre-existing check:** `npm audit (production + all)` fails on
+  `main`; [#49](https://github.com/HuLaxx/Sentinance/pull/49) fixes it.
+
+**Status: COMPLETED & VERIFIED** (CI, synthetic data, one uvicorn worker).
+These are regression measurements, not production capacity. TLS, a reverse
+proxy and multi-worker deployments are not measured.
+
+**Next:** backlog item 6, LangGraph agent quality. No LLM API key is
+configured as a repository secret, so the next step extends the
+deterministic golden evaluation.

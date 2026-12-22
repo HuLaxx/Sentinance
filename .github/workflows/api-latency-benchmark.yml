@@ -1,0 +1,244 @@
+# Open-loop latency benchmark of the real API (uvicorn, PostgreSQL 16, Redis 7)
+# on synthetic data, gated by latency objectives, with results posted to the PR.
+# No cloud account, no external market data: the exchange poller is switched off.
+name: API Latency Benchmark
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/**'
+      - '.github/workflows/api-latency-benchmark.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/api/**'
+      - '.github/workflows/api-latency-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: api-latency-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REPORT_DIR: ${{ github.workspace }}/latency-report
+  DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/sentinance_bench
+  REDIS_URL: redis://localhost:6379/0
+  JWT_SECRET: sentinance-ci-benchmark-key-only-not-valid-for-production-2026
+  SENTINANCE_PRICE_STREAM_ENABLED: '0'
+
+jobs:
+  benchmark:
+    name: Open-loop latency (p50/p95/p99)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sentinance_bench
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install API dependencies (without PyTorch, which these routes do not load)
+        run: |
+          mkdir -p "$REPORT_DIR"
+          grep -v -i -E '^(torch|--extra-index-url)' requirements.txt > "$RUNNER_TEMP/requirements-bench.txt"
+          python -m pip install --upgrade pip
+          pip install -r "$RUNNER_TEMP/requirements-bench.txt" pytest pytest-asyncio pytest-cov
+
+      - name: Benchmark unit and integration tests
+        id: tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=. pytest -o addopts="" -q \
+            tests/unit/test_latency_stats.py tests/unit/test_latency_http1.py \
+            tests/unit/test_latency_loadgen.py tests/unit/test_latency_report.py \
+            tests/unit/test_latency_ci_comment.py tests/unit/test_http_request_metrics.py \
+            tests/unit/test_evidence_graph_reuse.py tests/unit/test_price_stream_switch.py \
+            tests/unit/test_runtime_metrics.py tests/unit/test_database_pool_settings.py \
+            --cov=latency_bench --cov=http_metrics --cov=runtime_metrics --cov-report=xml:"$REPORT_DIR/coverage.xml" \
+            --cov-report=term --junitxml="$REPORT_DIR/junit.xml" 2>&1 | tee "$REPORT_DIR/tests.log"
+
+      - name: Migrate and seed synthetic data, check the query plan
+        id: seed
+        continue-on-error: true
+        env:
+          LATENCY_BENCH_SEED_ENABLED: '1'
+        run: |
+          set -o pipefail
+          alembic upgrade head 2>&1 | tee "$REPORT_DIR/seed.log"
+          PYTHONPATH=. python -m latency_bench.seed --events 500000 --symbols 10 \
+            --report-dir "$RUNNER_TEMP/forecast-reports" --manifest "$REPORT_DIR/seed.json" \
+            2>&1 | tee -a "$REPORT_DIR/seed.log"
+          python - <<'EOF' >> "$GITHUB_ENV"
+          import json, os
+          report = json.load(open(os.path.join(os.environ["REPORT_DIR"], "seed.json")))["forecast_report"]
+          print(f"SENTINANCE_FORECAST_REPORT_PATH={report['path']}")
+          print(f"SENTINANCE_FORECAST_REPORT_SHA256={report['sha256']}")
+          EOF
+
+      - name: Forecast-evidence workflow, base vs head (in-process)
+        id: compare
+        continue-on-error: true
+        if: github.event_name == 'pull_request' && steps.seed.outcome == 'success'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -o pipefail
+          git show "$BASE_SHA:apps/api/evidence_agent.py" > "$RUNNER_TEMP/evidence_agent_base.py"
+          PYTHONPATH=. python -m latency_bench.compare_agent \
+            --baseline "$RUNNER_TEMP/evidence_agent_base.py" --manifest "$REPORT_DIR/seed.json" \
+            --rounds 10 --calls 100 --output "$REPORT_DIR/agent_ab.json" 2>&1 | tee "$REPORT_DIR/compare.log"
+
+      - name: Database activity before the benchmark
+        if: steps.seed.outcome == 'success'
+        run: bash latency_bench/pg_activity.sh "before the benchmark" >> "$REPORT_DIR/pg_stats.txt"
+
+      - name: Start the API (uvicorn, 1 worker)
+        id: server
+        continue-on-error: true
+        if: steps.seed.outcome == 'success'
+        run: |
+          nohup uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1 \
+            --log-level warning --no-access-log > "$REPORT_DIR/uvicorn.log" 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/health/live > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "API did not become live"; exit 1
+
+      - name: Run the open-loop benchmark and gate it
+        id: benchmark
+        continue-on-error: true
+        if: steps.server.outcome == 'success'
+        run: |
+          set -o pipefail
+          PYTHONPATH=. python -m latency_bench.run --base-url http://127.0.0.1:8000 \
+            --rates 50,100,200,400,800 --duration 15 --warmup 3 \
+            --max-in-flight 64 --closed-concurrency 16 \
+            --server-description "uvicorn 0.24, 1 worker, PostgreSQL 16 and Redis 7 service containers" \
+            --slo latency_bench/slo.json \
+            --output "$REPORT_DIR/bench.json" --markdown "$REPORT_DIR/bench.md" \
+            2>&1 | tee "$REPORT_DIR/bench.log"
+
+      - name: Control run with the GC heap freeze off (not gated)
+        id: control
+        continue-on-error: true
+        if: steps.server.outcome == 'success'
+        run: |
+          set -o pipefail
+          pkill -f "uvicorn main:app" || true
+          sleep 2
+          SENTINANCE_GC_FREEZE=0 nohup uvicorn main:app --host 127.0.0.1 --port 8001 --workers 1 \
+            --log-level warning --no-access-log > "$REPORT_DIR/uvicorn_gc_off.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8001/health/live > /dev/null && break
+            sleep 1
+          done
+          PYTHONPATH=. python -m latency_bench.run --base-url http://127.0.0.1:8001 \
+            --scenarios market_events --rates 50,100,200,400,800 --duration 15 --warmup 3 \
+            --max-in-flight 64 --closed-concurrency 16 \
+            --server-description "same server and data, SENTINANCE_GC_FREEZE=0, warmed 20-connection pool" \
+            --output "$REPORT_DIR/control_gc_freeze_off.json" \
+            --markdown "$REPORT_DIR/control_gc_freeze_off.md" \
+            2>&1 | tee "$REPORT_DIR/control_gc_freeze_off.log"
+
+      - name: Control run with the previous lazy 10 + 20 pool (not gated)
+        id: pool_control
+        continue-on-error: true
+        if: steps.server.outcome == 'success'
+        run: |
+          set -o pipefail
+          pkill -f "uvicorn main:app" || true
+          sleep 2
+          DB_POOL_SIZE=10 DB_MAX_OVERFLOW=20 DB_POOL_WARM=0 nohup uvicorn main:app --host 127.0.0.1 --port 8002 \
+            --workers 1 --log-level warning --no-access-log > "$REPORT_DIR/uvicorn_lazy_pool.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8002/health/live > /dev/null && break
+            sleep 1
+          done
+          PYTHONPATH=. python -m latency_bench.run --base-url http://127.0.0.1:8002 \
+            --scenarios market_events --rates 50,100,200,400,800 --duration 15 --warmup 3 \
+            --max-in-flight 64 --closed-concurrency 16 \
+            --server-description "same server and data, GC freeze on, previous pool: DB_POOL_SIZE=10 DB_MAX_OVERFLOW=20 DB_POOL_WARM=0" \
+            --output "$REPORT_DIR/control_lazy_pool.json" \
+            --markdown "$REPORT_DIR/control_lazy_pool.md" \
+            2>&1 | tee "$REPORT_DIR/control_lazy_pool.log"
+
+      - name: Database activity after the benchmark
+        if: always() && steps.seed.outcome == 'success'
+        run: bash latency_bench/pg_activity.sh "after the benchmark" >> "$REPORT_DIR/pg_stats.txt"
+
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-latency-benchmark
+          path: ${{ env.REPORT_DIR }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Post results to the pull request
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME_1_TESTS: ${{ steps.tests.outcome }}
+          OUTCOME_2_SEED_AND_PLAN: ${{ steps.seed.outcome }}
+          OUTCOME_3_AGENT_AB: ${{ steps.compare.outcome }}
+          OUTCOME_4_SERVER: ${{ steps.server.outcome }}
+          OUTCOME_5_BENCHMARK_GATE: ${{ steps.benchmark.outcome }}
+          OUTCOME_6_GC_FREEZE_OFF_CONTROL: ${{ steps.control.outcome }}
+          OUTCOME_7_LAZY_POOL_CONTROL: ${{ steps.pool_control.outcome }}
+        run: |
+          PYTHONPATH=. python -m latency_bench.ci_comment "$REPORT_DIR" > "$REPORT_DIR/comment.md"
+          gh pr comment "$PR_NUMBER" --body-file "$REPORT_DIR/comment.md"
+
+      - name: Fail if any step failed
+        if: always()
+        env:
+          TESTS: ${{ steps.tests.outcome }}
+          SEED: ${{ steps.seed.outcome }}
+          COMPARE: ${{ steps.compare.outcome }}
+          SERVER: ${{ steps.server.outcome }}
+          BENCHMARK: ${{ steps.benchmark.outcome }}
+          CONTROL: ${{ steps.control.outcome }}
+          POOL_CONTROL: ${{ steps.pool_control.outcome }}
+        run: |
+          echo "tests=$TESTS seed=$SEED compare=$COMPARE server=$SERVER benchmark=$BENCHMARK control=$CONTROL"
+          for outcome in "$TESTS" "$SEED" "$SERVER" "$BENCHMARK"; do
+            test "$outcome" = success
+          done
+          test "$COMPARE" = success -o "$COMPARE" = skipped
+          test "$CONTROL" = success -o "$CONTROL" = skipped
+          test "$POOL_CONTROL" = success -o "$POOL_CONTROL" = skipped
