@@ -166,12 +166,12 @@ jobs:
           PYTHONPATH=. python -m latency_bench.run --base-url http://127.0.0.1:8001 \
             --scenarios market_events --rates 50,100,200,400,800 --duration 15 --warmup 3 \
             --max-in-flight 64 --closed-concurrency 16 \
-            --server-description "same server and data, SENTINANCE_GC_FREEZE=0, default pool" \
+            --server-description "same server and data, SENTINANCE_GC_FREEZE=0, warmed 20-connection pool" \
             --output "$REPORT_DIR/control_gc_freeze_off.json" \
             --markdown "$REPORT_DIR/control_gc_freeze_off.md" \
             2>&1 | tee "$REPORT_DIR/control_gc_freeze_off.log"
 
-      - name: Control run with a fixed-size database pool (not gated)
+      - name: Control run with the previous lazy 10 + 20 pool (not gated)
         id: pool_control
         continue-on-error: true
         if: steps.server.outcome == 'success'
@@ -179,8 +179,8 @@ jobs:
           set -o pipefail
           pkill -f "uvicorn main:app" || true
           sleep 2
-          DB_POOL_SIZE=30 DB_MAX_OVERFLOW=0 nohup uvicorn main:app --host 127.0.0.1 --port 8002 \
-            --workers 1 --log-level warning --no-access-log > "$REPORT_DIR/uvicorn_fixed_pool.log" 2>&1 &
+          DB_POOL_SIZE=10 DB_MAX_OVERFLOW=20 DB_POOL_WARM=0 nohup uvicorn main:app --host 127.0.0.1 --port 8002 \
+            --workers 1 --log-level warning --no-access-log > "$REPORT_DIR/uvicorn_lazy_pool.log" 2>&1 &
           for i in $(seq 1 60); do
             curl -fsS http://127.0.0.1:8002/health/live > /dev/null && break
             sleep 1
@@ -188,10 +188,10 @@ jobs:
           PYTHONPATH=. python -m latency_bench.run --base-url http://127.0.0.1:8002 \
             --scenarios market_events --rates 50,100,200,400,800 --duration 15 --warmup 3 \
             --max-in-flight 64 --closed-concurrency 16 \
-            --server-description "same server and data, GC freeze on, DB_POOL_SIZE=30 DB_MAX_OVERFLOW=0" \
-            --output "$REPORT_DIR/control_fixed_pool.json" \
-            --markdown "$REPORT_DIR/control_fixed_pool.md" \
-            2>&1 | tee "$REPORT_DIR/control_fixed_pool.log"
+            --server-description "same server and data, GC freeze on, previous pool: DB_POOL_SIZE=10 DB_MAX_OVERFLOW=20 DB_POOL_WARM=0" \
+            --output "$REPORT_DIR/control_lazy_pool.json" \
+            --markdown "$REPORT_DIR/control_lazy_pool.md" \
+            2>&1 | tee "$REPORT_DIR/control_lazy_pool.log"
 
       - name: Database activity after the benchmark
         if: always() && steps.seed.outcome == 'success'
@@ -219,7 +219,7 @@ jobs:
           OUTCOME_4_SERVER: ${{ steps.server.outcome }}
           OUTCOME_5_BENCHMARK_GATE: ${{ steps.benchmark.outcome }}
           OUTCOME_6_GC_FREEZE_OFF_CONTROL: ${{ steps.control.outcome }}
-          OUTCOME_7_FIXED_POOL_CONTROL: ${{ steps.pool_control.outcome }}
+          OUTCOME_7_LAZY_POOL_CONTROL: ${{ steps.pool_control.outcome }}
         run: |
           PYTHONPATH=. python -m latency_bench.ci_comment "$REPORT_DIR" > "$REPORT_DIR/comment.md"
           gh pr comment "$PR_NUMBER" --body-file "$REPORT_DIR/comment.md"

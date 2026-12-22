@@ -23,12 +23,15 @@ LOGS = (
     "uvicorn.log",
     "control_gc_freeze_off.log",
     "uvicorn_gc_off.log",
-    "control_fixed_pool.log",
-    "uvicorn_fixed_pool.log",
+    "control_lazy_pool.log",
+    "uvicorn_lazy_pool.log",
 )
 CONTROLS = (
     ("gc_freeze_off", "GC heap freeze off (`SENTINANCE_GC_FREEZE=0`)"),
-    ("fixed_pool", "fixed-size pool (`DB_POOL_SIZE=30`, `DB_MAX_OVERFLOW=0`)"),
+    (
+        "lazy_pool",
+        "previous lazy pool (`DB_POOL_SIZE=10`, `DB_MAX_OVERFLOW=20`, no warm-up)",
+    ),
 )
 TAIL_LINES = 60
 

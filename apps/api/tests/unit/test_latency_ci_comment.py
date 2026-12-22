@@ -33,7 +33,7 @@ def write_artifacts(tmp_path):
     )
     (tmp_path / "bench.md").write_text("| table |\n")
     (tmp_path / "control_gc_freeze_off.md").write_text("| control table |\n")
-    (tmp_path / "control_fixed_pool.md").write_text("| pool table |\n")
+    (tmp_path / "control_lazy_pool.md").write_text("| pool table |\n")
     (tmp_path / "bench.json").write_text(
         json.dumps(
             {
@@ -78,7 +78,7 @@ def test_success_comment_has_results_and_no_log_tails(tmp_path):
     assert "Limit → Index Scan (ix_symbol_time)" in text
     assert "| table |" in text
     assert "Control: GC heap freeze off" in text and "| control table |" in text
-    assert "Control: fixed-size pool" in text and "| pool table |" in text
+    assert "Control: previous lazy pool" in text and "| pool table |" in text
     assert "market_events      open     200  21:08:01.123–21:08:16.456  +7.25 s" in text
     assert "last_autovacuum | 21:07:59" in text
     assert "Log tails" not in text
