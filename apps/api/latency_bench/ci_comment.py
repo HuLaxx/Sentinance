@@ -21,8 +21,14 @@ LOGS = (
     "compare.log",
     "bench.log",
     "uvicorn.log",
-    "bench_gc_off.log",
+    "control_gc_freeze_off.log",
     "uvicorn_gc_off.log",
+    "control_fixed_pool.log",
+    "uvicorn_fixed_pool.log",
+)
+CONTROLS = (
+    ("gc_freeze_off", "GC heap freeze off (`SENTINANCE_GC_FREEZE=0`)"),
+    ("fixed_pool", "fixed-size pool (`DB_POOL_SIZE=30`, `DB_MAX_OVERFLOW=0`)"),
 )
 TAIL_LINES = 60
 
@@ -165,14 +171,15 @@ def compose(report_dir: Path, env: dict[str, str]) -> str:
     bench = report_dir / "bench.md"
     if bench.exists():
         lines += ["#### Open-loop latency", "", bench.read_text().strip(), ""]
-    control = report_dir / "bench_gc_off.md"
-    if control.exists():
-        lines += [
-            "#### Control: GC heap freeze off (`SENTINANCE_GC_FREEZE=0`), not gated",
-            "",
-            control.read_text().strip(),
-            "",
-        ]
+    for name, title in CONTROLS:
+        control = report_dir / f"control_{name}.md"
+        if control.exists():
+            lines += [
+                f"#### Control: {title} (not gated)",
+                "",
+                control.read_text().strip(),
+                "",
+            ]
     lines += step_windows(load_json(report_dir / "bench.json"))
     pg_stats = report_dir / "pg_stats.txt"
     if pg_stats.exists():
