@@ -237,6 +237,18 @@ benchmark.
 | [51175512174](https://github.com/HuLaxx/Sentinance/actions/runs/51175512174) | `0ad21b1` | passed | The stall moved to 400 rps (p99 400 ms, 29 new DB connections, no gen-2 pause) |
 | [51177917302](https://github.com/HuLaxx/Sentinance/actions/runs/51177917302) | `1b376ed` | failed | p99 630 ms at 200 rps with 30 new connections; a fixed 30/0 control stalled once, then opened none |
 | [51181563208](https://github.com/HuLaxx/Sentinance/actions/runs/51181563208) | `233043e` | **passed** | Warmed fixed pool: 0 new connections, `market_events` p99 ≤ 8.5 ms up to 800 rps |
+| [51185045350](https://github.com/HuLaxx/Sentinance/actions/runs/51185045350) | `9202954` | **passed** | Reproduction on a docs-only commit, with the same code (details below) |
+
+The reproduction run, on the same code:
+
+| Configuration | `market_events` at 800 rps | New DB connections | Closed-loop gen-2 GC pauses | Closed-loop p99 |
+| --- | --- | ---: | --- | ---: |
+| This PR | p99 19.2 ms | 0 in every step | 9.5 ms in total | 24.7 ms |
+| Lazy-pool control | p99 703 ms | 65 | – | – |
+| GC-off control | p99 83.2 ms (3 gen-2 pauses, 150.8 ms) | – | 488 ms in total | 63.9 ms |
+
+The gate passed again: p99 1.63, 3.65 and 3.95 ms. The evidence-workflow A/B
+was 1.96× faster at the median.
 
 ## Limits
 

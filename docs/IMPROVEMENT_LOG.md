@@ -332,6 +332,14 @@ controlled request rates.
   The pool warm-up fixed the cause. Runner speed varies a lot (closed-loop
   peak 6,846–17,216 rps), so changes are compared with their controls in the
   same run.
+- **Reproduction:** [run 51185045350](https://github.com/HuLaxx/Sentinance/actions/runs/51185045350)
+  on a later commit with the same code passed the gate again (p99 1.63, 3.65
+  and 3.95 ms). In it:
+  - `market_events` at 800 rps had p99 19.2 ms with 0 new connections;
+  - the lazy-pool control at 800 rps had p99 703 ms with 65 new
+    connections;
+  - the GC-off control's closed-loop gen-2 pauses cost 488 ms, against
+    9.5 ms with the freeze.
 - **Unrelated, pre-existing check:** `npm audit (production + all)` fails on
   `main`; [#49](https://github.com/HuLaxx/Sentinance/pull/49) fixes it.
 
