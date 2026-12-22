@@ -83,7 +83,8 @@ jobs:
             tests/unit/test_latency_loadgen.py tests/unit/test_latency_report.py \
             tests/unit/test_latency_ci_comment.py tests/unit/test_http_request_metrics.py \
             tests/unit/test_evidence_graph_reuse.py tests/unit/test_price_stream_switch.py \
-            --cov=latency_bench --cov=http_metrics --cov-report=xml:"$REPORT_DIR/coverage.xml" \
+            tests/unit/test_runtime_metrics.py \
+            --cov=latency_bench --cov=http_metrics --cov=runtime_metrics --cov-report=xml:"$REPORT_DIR/coverage.xml" \
             --cov-report=term --junitxml="$REPORT_DIR/junit.xml" 2>&1 | tee "$REPORT_DIR/tests.log"
 
       - name: Migrate and seed synthetic data, check the query plan
@@ -148,6 +149,27 @@ jobs:
             --output "$REPORT_DIR/bench.json" --markdown "$REPORT_DIR/bench.md" \
             2>&1 | tee "$REPORT_DIR/bench.log"
 
+      - name: Control run with the GC heap freeze off (not gated)
+        id: control
+        continue-on-error: true
+        if: steps.server.outcome == 'success'
+        run: |
+          set -o pipefail
+          pkill -f "uvicorn main:app" || true
+          sleep 2
+          SENTINANCE_GC_FREEZE=0 nohup uvicorn main:app --host 127.0.0.1 --port 8001 --workers 1 \
+            --log-level warning --no-access-log > "$REPORT_DIR/uvicorn_gc_off.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8001/health/live > /dev/null && break
+            sleep 1
+          done
+          PYTHONPATH=. python -m latency_bench.run --base-url http://127.0.0.1:8001 \
+            --scenarios market_events --rates 50,100,200,400 --duration 15 --warmup 3 \
+            --max-in-flight 64 --closed-concurrency 16 \
+            --server-description "same server and data, SENTINANCE_GC_FREEZE=0" \
+            --output "$REPORT_DIR/bench_gc_off.json" --markdown "$REPORT_DIR/bench_gc_off.md" \
+            2>&1 | tee "$REPORT_DIR/bench_gc_off.log"
+
       - name: Database activity after the benchmark
         if: always() && steps.seed.outcome == 'success'
         run: bash latency_bench/pg_activity.sh "after the benchmark" >> "$REPORT_DIR/pg_stats.txt"
@@ -173,6 +195,7 @@ jobs:
           OUTCOME_3_AGENT_AB: ${{ steps.compare.outcome }}
           OUTCOME_4_SERVER: ${{ steps.server.outcome }}
           OUTCOME_5_BENCHMARK_GATE: ${{ steps.benchmark.outcome }}
+          OUTCOME_6_GC_FREEZE_OFF_CONTROL: ${{ steps.control.outcome }}
         run: |
           PYTHONPATH=. python -m latency_bench.ci_comment "$REPORT_DIR" > "$REPORT_DIR/comment.md"
           gh pr comment "$PR_NUMBER" --body-file "$REPORT_DIR/comment.md"
@@ -185,9 +208,11 @@ jobs:
           COMPARE: ${{ steps.compare.outcome }}
           SERVER: ${{ steps.server.outcome }}
           BENCHMARK: ${{ steps.benchmark.outcome }}
+          CONTROL: ${{ steps.control.outcome }}
         run: |
-          echo "tests=$TESTS seed=$SEED compare=$COMPARE server=$SERVER benchmark=$BENCHMARK"
+          echo "tests=$TESTS seed=$SEED compare=$COMPARE server=$SERVER benchmark=$BENCHMARK control=$CONTROL"
           for outcome in "$TESTS" "$SEED" "$SERVER" "$BENCHMARK"; do
             test "$outcome" = success
           done
           test "$COMPARE" = success -o "$COMPARE" = skipped
+          test "$CONTROL" = success -o "$CONTROL" = skipped

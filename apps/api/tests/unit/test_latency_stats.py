@@ -7,6 +7,7 @@ from prometheus_client import CollectorRegistry, Histogram, generate_latest
 
 from latency_bench.stats import (
     EMPTY_HISTOGRAM,
+    counter_value,
     histogram_quantile,
     parse_histograms,
     percentile,
@@ -124,3 +125,9 @@ def test_empty_and_malformed_histograms():
     hist = parse_histograms(text, "demo_duration_seconds")
     # prometheus_client only emits labelled series once observed.
     assert hist == {}
+
+
+def test_counter_value_reads_unlabelled_samples_only():
+    text = '# TYPE x_total counter\nx_total{kind="a"} 9\nx_total 3.0\nx_created 1.7e9\n'
+    assert counter_value(text, "x_total") == 3.0
+    assert counter_value(text, "missing_total") is None

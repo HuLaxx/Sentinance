@@ -8,7 +8,9 @@ import pytest
 
 from latency_bench.run import (
     evaluate_gate,
+    max_bucket_bound,
     render_markdown,
+    runtime_view,
     server_view,
     sustained_rate,
 )
@@ -223,3 +225,45 @@ def test_plan_check_rejects_a_full_table_scan():
         "Index Name": "some_other_index",
     }
     assert not check_plan(explain(other_index), TABLE, INDEX)["ok"]
+
+
+def runtime_text(gc_counts, gc_sum, lag_counts, opened):
+    bounds = ["0.001", "0.01", "0.1", "+Inf"]
+    lines = []
+    for bound, count in zip(bounds, gc_counts, strict=True):
+        lines.append(
+            f'sentinance_gc_pause_seconds_bucket{{generation="2",le="{bound}"}} {count}'
+        )
+    lines.append(f'sentinance_gc_pause_seconds_count{{generation="2"}} {gc_counts[-1]}')
+    lines.append(f'sentinance_gc_pause_seconds_sum{{generation="2"}} {gc_sum}')
+    for bound, count in zip(bounds, lag_counts, strict=True):
+        lines.append(
+            f'sentinance_event_loop_lag_seconds_bucket{{le="{bound}"}} {count}'
+        )
+    lines.append(f"sentinance_event_loop_lag_seconds_count {lag_counts[-1]}")
+    lines.append("sentinance_event_loop_lag_seconds_sum 0.5")
+    lines.append(f"sentinance_db_connections_opened_total {opened}")
+    return "\n".join(lines) + "\n"
+
+
+def test_runtime_view_reports_gc_lag_and_new_connections_between_scrapes():
+    before = runtime_text([1, 2, 2, 2], 0.004, [50, 60, 60, 60], 10)
+    after = runtime_text([1, 2, 4, 5], 0.304, [150, 170, 171, 171], 16)
+    view = runtime_view(before, after)
+    assert view == {
+        "gc_gen2_pauses": 3,
+        "gc_gen2_ms": 300.0,
+        "gc_gen2_max_le_ms": None,  # one pause beyond the last finite bucket
+        "loop_lag_max_le_ms": 100.0,
+        "db_connections_opened": 6,
+    }
+    assert runtime_view("", "") == {}
+
+
+def test_max_bucket_bound_is_an_upper_bound_on_the_largest_observation():
+    inf = math.inf
+    assert (
+        max_bucket_bound(Histogram(((0.01, 3.0), (0.1, 4.0), (inf, 4.0)), 4.0, 0.1))
+        == 0.1
+    )
+    assert max_bucket_bound(Histogram(((0.01, 0.0), (inf, 0.0)), 0.0, 0.0)) is None

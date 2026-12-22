@@ -15,7 +15,15 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-LOGS = ("tests.log", "seed.log", "compare.log", "bench.log", "uvicorn.log")
+LOGS = (
+    "tests.log",
+    "seed.log",
+    "compare.log",
+    "bench.log",
+    "uvicorn.log",
+    "bench_gc_off.log",
+    "uvicorn_gc_off.log",
+)
 TAIL_LINES = 60
 
 
@@ -157,6 +165,14 @@ def compose(report_dir: Path, env: dict[str, str]) -> str:
     bench = report_dir / "bench.md"
     if bench.exists():
         lines += ["#### Open-loop latency", "", bench.read_text().strip(), ""]
+    control = report_dir / "bench_gc_off.md"
+    if control.exists():
+        lines += [
+            "#### Control: GC heap freeze off (`SENTINANCE_GC_FREEZE=0`), not gated",
+            "",
+            control.read_text().strip(),
+            "",
+        ]
     lines += step_windows(load_json(report_dir / "bench.json"))
     pg_stats = report_dir / "pg_stats.txt"
     if pg_stats.exists():

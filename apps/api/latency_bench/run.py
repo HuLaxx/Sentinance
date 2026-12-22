@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import platform
 import sys
@@ -25,11 +26,15 @@ from latency_bench.loadgen import make_client, run_closed_loop, run_open_loop
 from latency_bench.stats import (
     EMPTY_HISTOGRAM,
     Histogram,
+    counter_value,
     histogram_quantile,
     parse_histograms,
 )
 
 METRIC = "sentinance_http_request_duration_seconds"
+GC_METRIC = "sentinance_gc_pause_seconds"
+LAG_METRIC = "sentinance_event_loop_lag_seconds"
+DB_CONNECT_METRIC = "sentinance_db_connections_opened_total"
 SETTLE_S = 0.1
 
 
@@ -68,16 +73,65 @@ SCENARIOS: tuple[Scenario, ...] = (
 )
 
 
-async def scrape(client: Http1Pool, base_url: str, route: str) -> Histogram:
+async def scrape(client: Http1Pool, base_url: str) -> str:
     status, body = await client.get(f"{base_url}/metrics")
     if status != 200:
         raise RuntimeError(f"/metrics returned {status}")
-    series = parse_histograms(body.decode("utf-8"), METRIC)
+    return body.decode("utf-8")
+
+
+def route_histogram(text: str, route: str) -> Histogram:
+    series = parse_histograms(text, METRIC)
     return series.get((("endpoint", route), ("method", "GET")), EMPTY_HISTOGRAM)
 
 
+def _delta(before: Histogram, after: Histogram) -> Histogram:
+    return after.minus(before) if before.buckets else after
+
+
+def max_bucket_bound(delta: Histogram) -> float | None:
+    """Smallest bucket bound holding every observation: an upper bound on max."""
+    if delta.count <= 0:
+        return None
+    for bound, cumulative in delta.buckets:
+        if cumulative >= delta.count:
+            return bound
+    return None
+
+
+def _finite_ms(bound: float | None) -> float | None:
+    """Bucket bound in ms; None if empty or beyond the last finite bucket."""
+    if bound is None or math.isinf(bound):
+        return None
+    return bound * 1000.0
+
+
+def runtime_view(before_text: str, after_text: str) -> dict[str, Any]:
+    """GC, event-loop and connection-pool activity between two scrapes."""
+    view: dict[str, Any] = {}
+    gen2 = (("generation", "2"),)
+    gc_before = parse_histograms(before_text, GC_METRIC).get(gen2, EMPTY_HISTOGRAM)
+    gc_after = parse_histograms(after_text, GC_METRIC).get(gen2, EMPTY_HISTOGRAM)
+    if gc_after.buckets:
+        gc_delta = _delta(gc_before, gc_after)
+        view["gc_gen2_pauses"] = int(gc_delta.count)
+        view["gc_gen2_ms"] = round(gc_delta.total * 1000.0, 1)
+        view["gc_gen2_max_le_ms"] = _finite_ms(max_bucket_bound(gc_delta))
+    lag_before = parse_histograms(before_text, LAG_METRIC).get((), EMPTY_HISTOGRAM)
+    lag_after = parse_histograms(after_text, LAG_METRIC).get((), EMPTY_HISTOGRAM)
+    if lag_after.buckets:
+        view["loop_lag_max_le_ms"] = _finite_ms(
+            max_bucket_bound(_delta(lag_before, lag_after))
+        )
+    opened_before = counter_value(before_text, DB_CONNECT_METRIC)
+    opened_after = counter_value(after_text, DB_CONNECT_METRIC)
+    if opened_after is not None:
+        view["db_connections_opened"] = int(opened_after - (opened_before or 0.0))
+    return view
+
+
 def server_view(before: Histogram, after: Histogram) -> dict[str, Any]:
-    delta = after.minus(before) if before.buckets else after
+    delta = _delta(before, after)
     view: dict[str, Any] = {"count": int(delta.count)}
     if delta.count > 0:
         for name, q in (("p50", 0.5), ("p95", 0.95), ("p99", 0.99)):
@@ -104,7 +158,7 @@ async def run_step(
     # The server records a request just after its last byte is sent, so a
     # scrape straight after the previous step can miss its final requests.
     await asyncio.sleep(SETTLE_S)
-    before = await scrape(metrics_client, base_url, scenario.route)
+    before = await scrape(metrics_client, base_url)
     if rate is None:
         result = await run_closed_loop(
             client, url, concurrency=concurrency, duration_s=duration_s
@@ -114,9 +168,12 @@ async def run_step(
             client, url, rate=rate, duration_s=duration_s, max_in_flight=concurrency
         )
     await asyncio.sleep(SETTLE_S)
-    after = await scrape(metrics_client, base_url, scenario.route)
+    after = await scrape(metrics_client, base_url)
     summary = result.summary()
-    server = server_view(before, after)
+    server = server_view(
+        route_histogram(before, scenario.route), route_histogram(after, scenario.route)
+    )
+    server.update(runtime_view(before, after))
     summary["server"] = server
     summary["reconciled"] = server["count"] == summary["responses"]
     summary["window_utc"] = [window_start, utc_now()]
@@ -265,14 +322,24 @@ def _fmt(value: object) -> str:
     return str(value)
 
 
+def _gc_cell(server: dict[str, Any]) -> str:
+    if "gc_gen2_pauses" not in server:
+        return "–"
+    return f"{server['gc_gen2_pauses']} / {server['gc_gen2_ms']:,.1f}"
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     env = report["environment"]
     lines = [
         (
             "| Scenario | Mode | Target rps | Achieved rps | p50 ms | p95 ms | p99 ms "
-            "| max ms | Errors | Server p99 ms (est.) | Reconciled |"
+            "| max ms | Errors | Server p99 ms (est.) | Reconciled "
+            "| GC gen-2 pauses (n / ms) | Loop lag max ≤ ms | New DB conns |"
         ),
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        (
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- "
+            "| ---: | ---: | ---: |"
+        ),
     ]
     for scenario in report["results"]:
         for step in scenario["steps"]:
@@ -286,7 +353,10 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"| {_fmt(latency['p95'])} | {_fmt(latency['p99'])} "
                 f"| {_fmt(latency['max'])} | {step['errors']} "
                 f"| {_fmt(step['server'].get('p99_ms_estimate'))} "
-                f"| {'yes' if step['reconciled'] else 'NO'} |"
+                f"| {'yes' if step['reconciled'] else 'NO'} "
+                f"| {_gc_cell(step['server'])} "
+                f"| {_fmt(step['server'].get('loop_lag_max_le_ms'))} "
+                f"| {_fmt(step['server'].get('db_connections_opened'))} |"
             )
     sustained = ", ".join(
         f"`{name}` {_fmt(rate)} rps" for name, rate in report["sustained_rps"].items()

@@ -126,6 +126,15 @@ def parse_histograms(
     return result
 
 
+def counter_value(text: str, metric: str) -> float | None:
+    """Value of an unlabelled counter or gauge sample, or None if absent."""
+    for line in text.splitlines():
+        match = _SAMPLE.match(line.strip())
+        if match and match.group("name") == metric and not match.group("labels"):
+            return _parse_value(match.group("value"))
+    return None
+
+
 def histogram_quantile(q: float, histogram: Histogram) -> float | None:
     """Estimate a quantile the way PromQL's ``histogram_quantile`` does.
 
