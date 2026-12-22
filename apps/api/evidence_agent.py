@@ -8,6 +8,7 @@ import argparse
 import json
 import math
 import re
+from functools import lru_cache
 from pathlib import Path
 from time import monotonic
 from typing import Any, TypedDict
@@ -22,8 +23,10 @@ MAX_ROWS = 10_000
 
 class EvidenceState(TypedDict):
     query: str
-    report: dict[str, Any]
+    path: Path
     digest: str
+    started: float
+    report: dict[str, Any]
     result: dict[str, Any]
     trace: list[dict[str, Any]]
 
@@ -60,82 +63,104 @@ def _safe_summary(report: dict[str, Any]) -> dict[str, Any]:
     return {"symbol": symbol, "manifest_sha256": manifest, "metrics": metrics}
 
 
-def run_evidence_agent(query: str, path: Path, digest: str) -> dict[str, Any]:
-    """Three fixed nodes, one bounded read, zero LLM tokens and provider calls."""
+def _retrieve(state: EvidenceState) -> dict:
+    t = monotonic()
+    if state["query"] != "compare forecasts":
+        return {
+            "report": {},
+            "trace": [{"step": "retrieve", "status": "not_requested"}],
+        }
+    report = read_report(state["path"], state["digest"])
+    return {
+        "report": report,
+        "trace": [
+            {
+                "step": "retrieve",
+                "status": "verified_digest",
+                "latency_ms": round((monotonic() - t) * 1000, 3),
+            }
+        ],
+    }
+
+
+def _analyze(state: EvidenceState) -> dict:
+    t = monotonic()
+    if not state["report"]:
+        result: dict[str, Any] = {
+            "status": "unsupported_query",
+            "message": "Only compare forecasts is supported; no live quotes.",
+        }
+    else:
+        result = {
+            "status": "historical_evaluation",
+            "statistical_results": _safe_summary(state["report"]),
+            "citation": "sha256:" + state["digest"],
+            "interpretation_mode": "deterministic_no_llm",
+            "live_market_verified": False,
+        }
+    return {
+        "result": result,
+        "trace": state["trace"]
+        + [
+            {
+                "step": "analyze",
+                "status": result["status"],
+                "latency_ms": round((monotonic() - t) * 1000, 3),
+            }
+        ],
+    }
+
+
+def _finalize(state: EvidenceState) -> dict:
+    return {
+        "result": {
+            **state["result"],
+            "limitation": "Historical fixture or provider-labeled evidence only.",
+            "llm_tokens": 0,
+            "external_calls": 0,
+            "latency_ms": round((monotonic() - state["started"]) * 1000, 3),
+        },
+        "trace": state["trace"] + [{"step": "finalize", "status": "complete"}],
+    }
+
+
+@lru_cache(maxsize=1)
+def evidence_graph() -> Any:
+    """Build and compile the fixed graph once per process.
+
+    Compiling on every request cost about 2 ms of CPU per call, because
+    LangGraph inspects each node's source when it compiles. The request's
+    report path, digest and start time travel in the state instead of in
+    per-request closures.
+    """
     from langgraph.graph import END, StateGraph
 
-    if not isinstance(query, str) or len(query) > 256:
-        raise ValueError("Query exceeds character budget")
-    start = monotonic()
-
-    def retrieve(state: EvidenceState) -> dict:
-        t = monotonic()
-        if state["query"] != "compare forecasts":
-            return {
-                "report": {},
-                "trace": [{"step": "retrieve", "status": "not_requested"}],
-            }
-        report = read_report(path, state["digest"])
-        return {
-            "report": report,
-            "trace": [
-                {
-                    "step": "retrieve",
-                    "status": "verified_digest",
-                    "latency_ms": round((monotonic() - t) * 1000, 3),
-                }
-            ],
-        }
-
-    def analyze(state: EvidenceState) -> dict:
-        t = monotonic()
-        if not state["report"]:
-            result: dict[str, Any] = {
-                "status": "unsupported_query",
-                "message": "Only compare forecasts is supported; no live quotes.",
-            }
-        else:
-            result = {
-                "status": "historical_evaluation",
-                "statistical_results": _safe_summary(state["report"]),
-                "citation": "sha256:" + state["digest"],
-                "interpretation_mode": "deterministic_no_llm",
-                "live_market_verified": False,
-            }
-        return {
-            "result": result,
-            "trace": state["trace"]
-            + [
-                {
-                    "step": "analyze",
-                    "status": result["status"],
-                    "latency_ms": round((monotonic() - t) * 1000, 3),
-                }
-            ],
-        }
-
-    def finalize(state: EvidenceState) -> dict:
-        return {
-            "result": {
-                **state["result"],
-                "limitation": "Historical fixture or provider-labeled evidence only.",
-                "llm_tokens": 0,
-                "external_calls": 0,
-                "latency_ms": round((monotonic() - start) * 1000, 3),
-            },
-            "trace": state["trace"] + [{"step": "finalize", "status": "complete"}],
-        }
-
     graph = StateGraph(EvidenceState)
-    graph.add_node("retrieve", retrieve)
-    graph.add_node("analyze", analyze)
-    graph.add_node("finalize", finalize)
+    graph.add_node("retrieve", _retrieve)
+    graph.add_node("analyze", _analyze)
+    graph.add_node("finalize", _finalize)
     graph.set_entry_point("retrieve")
     graph.add_edge("retrieve", "analyze")
     graph.add_edge("analyze", "finalize")
     graph.add_edge("finalize", END)
-    result = graph.compile().invoke(
-        {"query": query, "digest": digest, "report": {}, "result": {}, "trace": []},
+    return graph.compile()
+
+
+def run_evidence_agent(query: str, path: Path, digest: str) -> dict[str, Any]:
+    """Three fixed nodes, one bounded read, zero LLM tokens and provider calls."""
+    if not isinstance(query, str) or len(query) > 256:
+        raise ValueError("Query exceeds character budget")
+    started = monotonic()
+    result = evidence_graph().invoke(
+        {
+            "query": query,
+            "path": path,
+            "digest": digest,
+            "started": started,
+            "report": {},
+            "result": {},
+            "trace": [],
+        },
         config={"recursion_limit": 8},
     )
     return {**result["result"], "trace": result["trace"]}
