@@ -107,7 +107,7 @@ This repository includes real implementation code **and** infrastructure that is
 | Next.js web experience / FastAPI endpoints | Implemented in source | [Web](apps/web) · [API](apps/api) |
 | Price WebSocket and technical indicator paths | Implemented in source; availability depends on data providers | [API modules](apps/api) |
 | Gemini / Groq model responses | Provider-dependent; mocked fallback documented | [Stack inventory](docs/TECH_STACK.md) |
-| LangGraph research orchestration | Agent code exists; mock-agent paths documented | [Agent](apps/api/agent.py) |
+| LangGraph research orchestration | Rule-based agent (no LLM) with input/output guardrails; scored offline on a synthetic golden set in CI. Regex input rules miss most held-out paraphrases, so containment is the main defence | [Agent](apps/api/agent.py) · [Guardrails and evaluation](docs/AGENT_EVAL_GUARDRAILS.md) |
 | LSTM prediction / PyTorch | Optional model; mock predictions documented | [Forecasting](apps/api/predictor.py) |
 | PostgreSQL, Qdrant, Kafka, MLflow and Kubernetes | Mix of local/configured integrations, not proof of hosted operation | [Integration status](docs/TECH_STACK.md) · [Infrastructure](infra) |
 | Tests / code coverage | Suites exist; **current pass count and coverage not independently verified here** | [API tests](apps/api/tests) · [Web tests](apps/web/src/__tests__) |
