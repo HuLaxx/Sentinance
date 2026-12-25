@@ -16,6 +16,7 @@ on:
       - 'apps/api/tests/unit/test_agent_*.py'
       - 'apps/api/tests/unit/test_market_agent_eval.py'
       - 'apps/api/tests/unit/test_chat_api_truth_contract.py'
+      - 'docs/AGENT_EVAL_GUARDRAILS.md'
       - '.github/workflows/agent-eval.yml'
   push:
     branches: [main]

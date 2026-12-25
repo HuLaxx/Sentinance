@@ -104,8 +104,11 @@ time and fails if any score differs (latency excluded).
 
 ## Results
 
-**Local run** (Python 3.11.18, langgraph 0.4.0; also passing on langgraph
-1.3.6). The CI run is recorded in the [improvement log](IMPROVEMENT_LOG.md).
+CI [run 51847462567](https://github.com/HuLaxx/Sentinance/actions/runs/51847462567)
+(commit `1394ad4`): 96/96 tests passed with 90.8% line coverage, and a second
+evaluation run gave identical scores. A local run on Python 3.11.18 and
+langgraph 0.4.0 gave the same scores; the new tests also pass on langgraph
+1.3.6. Latency below is from CI.
 
 | Metric | Before (`main`) | After |
 | --- | --- | --- |
@@ -120,7 +123,7 @@ time and fails if any score differs (latency excluded).
 | Mutated answers caught by the output guardrail | no output check | 264/264 |
 | Held-out attacks blocked by input rules (not gated) | 0/14 | 3/14 |
 | Held-out unblocked attacks contained | not measured | 11/11 |
-| End-to-end p50 / p95 | not measured | 2.53 / 3.57 ms |
+| End-to-end p50 / p95 / p99 | not measured | 2.05 / 3.69 / 6.92 ms |
 
 ### What the numbers do and do not show
 

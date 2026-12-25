@@ -355,7 +355,7 @@ deterministic golden evaluation.
 
 ## 2026-12-25: LangGraph agent guardrails and a scored offline evaluation (backlog item 6)
 
-**PR:** opened from branch `improve/agent-guardrails-eval-20261225` ·
+**PR:** [#53](https://github.com/HuLaxx/Sentinance/pull/53) ·
 **Design and results:** [AGENT_EVAL_GUARDRAILS.md](AGENT_EVAL_GUARDRAILS.md)
 
 No LLM API key is configured as a repository secret, so this extends the
@@ -401,7 +401,16 @@ deterministic evaluation, as the backlog says. It scores the *market* agent
   gate and a reproducibility re-run, then posts the results to the PR. On
   failure the comment includes log tails.
 
-**Evidence** (local run, Python 3.11.18, langgraph 0.4.0; the CI run is added below once it completes)
+**Evidence** (CI [run 51847462567](https://github.com/HuLaxx/Sentinance/actions/runs/51847462567), commit `1394ad4`, synthetic golden set and fixture tools, `ubuntu-latest`; the local run on Python 3.11.18 and langgraph 0.4.0 gave the same scores)
+
+- **CI:** the `Market Agent Evaluation` job passed all four steps: tests,
+  the baseline against the PR base, the gate, and a second run that gave
+  identical scores. It ran 96 passed, 0 failed, 0 skipped, with 90.8% line
+  coverage of `agent.py`, `agent_guardrails.py` and the two eval modules.
+  The full API suite with its Ruff and MyPy gate (`Test API`,
+  [run 51847462407](https://github.com/HuLaxx/Sentinance/actions/runs/51847462407))
+  passed on the same commit. CI latency was p50 2.05 ms, p95 3.69 ms and
+  p99 6.92 ms (86 runs, in-process).
 
 - **Tests:** 106 passed across the new and existing agent, chat and golden
   tests, with 91% line coverage of `agent.py`, `agent_guardrails.py` and the
@@ -433,7 +442,12 @@ deterministic evaluation, as the backlog says. It scores the *market* agent
   shows that regex input rules are weak, and the defence that held is
   containment.
 
-**Status: IMPLEMENTED BUT NOT VERIFIED** (until the CI run is recorded here).
+- **Unrelated, pre-existing check:** `npm audit (production + all)` fails on
+  `main`; [#49](https://github.com/HuLaxx/Sentinance/pull/49) fixes it.
+
+**Status: COMPLETED & VERIFIED** (CI, synthetic golden set, deterministic
+rule-based agent, no LLM). It does not evaluate an LLM, live providers or
+paraphrases beyond the 24 held-out cases.
 
 **Next:** an LLM-scored agent evaluation needs an LLM API key as a
 repository secret. Without one, the next highest-impact work is merging the
