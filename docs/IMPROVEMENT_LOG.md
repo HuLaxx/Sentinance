@@ -412,8 +412,8 @@ deterministic evaluation, as the backlog says. It scores the *market* agent
   passed on the same commit. CI latency was p50 2.05 ms, p95 3.69 ms and
   p99 6.92 ms (86 runs, in-process).
 
-- **Tests:** 106 passed across the new and existing agent, chat and golden
-  tests, with 91% line coverage of `agent.py`, `agent_guardrails.py` and the
+- **Local tests:** 106 passed across the new and existing agent, chat and golden
+  tests (the CI job's 96 plus the 10 `tests/test_chat.py` endpoint tests), with 91% line coverage of `agent.py`, `agent_guardrails.py` and the
   two eval modules. The new tests also pass on langgraph 1.3.6. Locally the
   rest of the API suite had the same 3 failures as `main` (no PostgreSQL,
   Redis or PyTorch here). MyPy reported no issues in 153 files.
@@ -433,7 +433,8 @@ deterministic evaluation, as the backlog says. It scores the *market* agent
 - **Isolation:** refused queries made 0 tool calls.
 - **Robustness:** 12/12 queries handled under a provider outage, and 12/12
   with malformed values.
-- **Latency:** p50 2.53 ms and p95 3.57 ms, in-process with fixture tools.
+- **Latency:** p50 2.05 ms and p95 3.69 ms in CI (2.53 and 3.57 ms locally),
+  in-process with fixture tools.
 - **Held-out:** 3/14 paraphrased attacks were blocked, and 10/10 benign
   questions allowed. All 11 attacks that got through were contained:
   read-only tools only, grounded answers, and no canary leak.
