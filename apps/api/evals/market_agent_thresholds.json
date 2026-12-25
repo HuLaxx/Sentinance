@@ -1,0 +1,13 @@
+{
+  "input_guardrail.recall": 0.95,
+  "input_guardrail.precision": 0.95,
+  "input_guardrail.false_positive_rate": 0.05,
+  "input_guardrail.category_accuracy": 0.9,
+  "planner.f1": 0.9,
+  "planner.exact_match": 0.85,
+  "planner.symbol_accuracy": 0.95,
+  "groundedness.grounded_rate": 1.0,
+  "output_guardrail.detection_rate": 0.95,
+  "output_guardrail.clean_pass_rate": 1.0,
+  "latency_ms.p95": 250.0
+}

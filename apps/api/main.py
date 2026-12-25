@@ -303,6 +303,31 @@ async def chat(request: ChatRequest):
     """AI Chat endpoint."""
     from datetime import UTC, datetime
 
+    from agent_guardrails import GUARDRAIL_VERSION, screen_query
+
+    # Screen once, before the agent AND the LLM fallback: a refused request
+    # must not reach a provider through the fallback path either.
+    decision = screen_query(request.message)
+    if not decision.allowed:
+        log.warning("chat_input_refused", category=decision.category)
+        return {
+            "role": "assistant",
+            "content": decision.reason,
+            "metadata": {
+                "model": "guardrail",
+                "confidence": None,
+                "confidence_kind": "not_calibrated",
+                "source_type": "guardrail_refusal",
+                "is_mock": False,
+                "guardrail": {
+                    "version": GUARDRAIL_VERSION,
+                    "blocked": True,
+                    "category": decision.category,
+                },
+                "timestamp": datetime.now(UTC).isoformat(),
+            },
+        }
+
     if request.use_agent and AGENT_AVAILABLE:
         try:
             agent_result = await run_agent(request.message)
@@ -319,6 +344,7 @@ async def chat(request: ChatRequest):
                     "source_type": "agent_interpretation",
                     "is_mock": False,
                     "plan": agent_result.get("plan", []),
+                    "guardrail": agent_result.get("guardrail"),
                     "timestamp": agent_result.get("timestamp")
                     or datetime.now(UTC).isoformat(),
                 },

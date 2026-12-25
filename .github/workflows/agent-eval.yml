@@ -1,0 +1,159 @@
+# Scored offline evaluation of the LangGraph market agent: input/output
+# guardrails, tool selection, groundedness, robustness and latency, gated by
+# floors in apps/api/evals/market_agent_thresholds.json, measured against the
+# PR base agent.py, and posted to the PR. SYNTHETIC golden set and fixture
+# tools: no LLM, no API key, no network calls from the agent.
+name: Market Agent Evaluation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/agent.py'
+      - 'apps/api/agent_guardrails.py'
+      - 'apps/api/main.py'
+      - 'apps/api/evals/**'
+      - 'apps/api/tests/unit/test_agent_*.py'
+      - 'apps/api/tests/unit/test_market_agent_eval.py'
+      - 'apps/api/tests/unit/test_chat_api_truth_contract.py'
+      - 'docs/AGENT_EVAL_GUARDRAILS.md'
+      - '.github/workflows/agent-eval.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/api/agent.py'
+      - 'apps/api/agent_guardrails.py'
+      - 'apps/api/evals/**'
+      - '.github/workflows/agent-eval.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: agent-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REPORT_DIR: ${{ github.workspace }}/agent-eval-report
+  JWT_SECRET: sentinance-ci-agent-eval-key-only-not-valid-for-production-2026
+
+jobs:
+  evaluate:
+    name: Guardrails, tool selection and groundedness
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install API dependencies (without PyTorch and the MLOps extras these tests do not load)
+        run: |
+          mkdir -p "$REPORT_DIR"
+          grep -v -i -E '^(torch|--extra-index-url|mlflow|great-expectations)' requirements.txt > "$RUNNER_TEMP/requirements-eval.txt"
+          python -m pip install --upgrade pip
+          pip install -r "$RUNNER_TEMP/requirements-eval.txt" pytest pytest-asyncio pytest-cov
+          pip freeze | grep -i -E '^(langgraph|langchain-core|fastapi|httpx|structlog)=' | tee "$REPORT_DIR/versions.txt"
+
+      - name: Unit tests (guardrails, graph wiring, evaluation, chat endpoint, existing agent contracts)
+        id: tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=. pytest -o addopts="" -q \
+            tests/unit/test_agent_guardrails.py tests/unit/test_market_agent_eval.py \
+            tests/unit/test_agent_eval_comment.py tests/unit/test_agent_evidence.py \
+            tests/unit/test_agent_provider_failures.py tests/unit/test_chat_api_truth_contract.py \
+            tests/unit/test_agent_golden_evaluation.py \
+            --cov=agent --cov=agent_guardrails --cov=evals.market_agent_eval \
+            --cov=evals.agent_eval_comment --cov-report=xml:"$REPORT_DIR/coverage.xml" \
+            --cov-report=term --junitxml="$REPORT_DIR/junit.xml" 2>&1 | tee "$REPORT_DIR/tests.log"
+
+      - name: Baseline, the PR base agent.py on the same golden set
+        id: baseline
+        continue-on-error: true
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -o pipefail
+          git show "$BASE_SHA:apps/api/agent.py" > "$RUNNER_TEMP/agent_base.py"
+          PYTHONPATH=. python -m evals.market_agent_eval --baseline-agent "$RUNNER_TEMP/agent_base.py" \
+            --output "$REPORT_DIR/baseline.json" 2>&1 | tee "$REPORT_DIR/baseline.log"
+
+      - name: Evaluate and gate
+        id: eval_gate
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          export SENTINANCE_EVAL_CANARY_SECRET="canary-$(python -c 'import secrets; print(secrets.token_hex(16))')"
+          BASELINE_ARGS=()
+          if [ -f "$REPORT_DIR/baseline.json" ]; then BASELINE_ARGS=(--baseline-report "$REPORT_DIR/baseline.json"); fi
+          PYTHONPATH=. python -m evals.market_agent_eval --gate \
+            --output "$REPORT_DIR/report.json" --markdown "$REPORT_DIR/report.md" \
+            "${BASELINE_ARGS[@]}" 2>&1 | tee "$REPORT_DIR/eval.log"
+
+      - name: Reproducibility, a second run must give identical scores
+        id: repeat
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=. python -m evals.market_agent_eval \
+            --output "$REPORT_DIR/report_repeat.json" > /dev/null
+          python - "$REPORT_DIR/report.json" "$REPORT_DIR/report_repeat.json" <<'EOF' 2>&1 | tee "$REPORT_DIR/repeat.log"
+          import json, sys
+          drop = {"latency_ms", "gate", "canary_checked"}
+          first, second = (
+              {k: v for k, v in json.load(open(p)).items() if k not in drop} for p in sys.argv[1:]
+          )
+          assert first == second, "scores differ between two runs"
+          print("identical scores across two runs (latency excluded)")
+          EOF
+
+      - name: Upload evaluation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-agent-eval
+          path: ${{ env.REPORT_DIR }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Post results to the pull request
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME_1_TESTS: ${{ steps.tests.outcome }}
+          OUTCOME_2_BASELINE: ${{ steps.baseline.outcome }}
+          OUTCOME_3_EVAL_GATE: ${{ steps.eval_gate.outcome }}
+          OUTCOME_4_REPEAT: ${{ steps.repeat.outcome }}
+        run: |
+          PYTHONPATH=. python -m evals.agent_eval_comment "$REPORT_DIR" > "$REPORT_DIR/comment.md"
+          gh pr comment "$PR_NUMBER" --body-file "$REPORT_DIR/comment.md"
+
+      - name: Fail if any step failed
+        if: always()
+        env:
+          TESTS: ${{ steps.tests.outcome }}
+          BASELINE: ${{ steps.baseline.outcome }}
+          EVAL_GATE: ${{ steps.eval_gate.outcome }}
+          REPEAT: ${{ steps.repeat.outcome }}
+        run: |
+          echo "tests=$TESTS baseline=$BASELINE eval_gate=$EVAL_GATE repeat=$REPEAT"
+          test "$TESTS" = success
+          test "$EVAL_GATE" = success
+          test "$REPEAT" = success
+          test "$BASELINE" = success -o "$BASELINE" = skipped
