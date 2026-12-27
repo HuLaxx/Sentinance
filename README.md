@@ -1,209 +1,119 @@
 <div align="center">
 
-<a href="https://sentinance.vercel.app" title="Explore Sentinance">
-  <img src="docs/assets/signal-atlas-hero.svg" width="100%" alt="Sentinance Signal Atlas — original animated schematic of an AI market observatory with radar sweeps and signal traces" />
+<a href="https://sentinance.vercel.app" title="Open Sentinance">
+  <img src="docs/assets/signal-atlas-hero.svg" width="100%" alt="Sentinance: a market observatory with radar sweeps and signal traces" />
 </a>
 
-### SENTINANCE / THE SIGNAL ATLAS
+# Sentinance
 
-**A market-intelligence engineering project exploring how raw exchange data becomes structured signals, model outputs and AI-assisted analysis.**
+Crypto market intelligence: live prices from several exchanges, indicators and forecasts on top, and an agent that answers questions with citations to the data it used.
 
-[![Explore Demo](https://img.shields.io/badge/Explore-The%20Demo-0d777b?style=for-the-badge)](https://sentinance.vercel.app)
-[![View System](https://img.shields.io/badge/System-Architecture-183e5a?style=for-the-badge)](#-the-system-map)
-[![Technical Evidence](https://img.shields.io/badge/Technical-Evidence%20Map-283d57?style=for-the-badge)](docs/PORTFOLIO_CLAIMS.md)
-
-<sub>The hero is a conceptual illustration, not live prices or a trading recommendation.</sub>
+[Live demo](https://sentinance.vercel.app) · [Run it locally](#run-it-locally) · [Architecture decisions](docs/adr) · [API](docs/API.md)
 
 </div>
 
----
+## What it does
 
-## Current evidence and limitations — 20 November 2026
+Price feeds are noisy, and once you add indicators, forecasts and an LLM on top, it gets hard to tell what's measured and what's a guess. Sentinance keeps those apart. Prices come from exchanges. Indicators and forecasts come from models. Commentary comes from the agent, and every answer says which data it was based on.
 
-[**Engineering release-candidate audit**](docs/RELEASE_CANDIDATE_2026_11_20.md) · [**Evidence-backed recruiter case study**](docs/PORTFOLIO_CLAIMS.md) · [**Draft PR #35**](https://github.com/HuLaxx/Sentinance/pull/35)
+<img src="docs/assets/signal-architecture.svg" width="100%" alt="Exchange connectors feed aggregation, FastAPI and Next.js, with optional AI and ML services" />
 
-The previous cumulative code revision `fe44c78` passed [463 API tests and full CI](https://github.com/HuLaxx/Sentinance/actions/runs/44816859822), [two complete 9-test dbt builds](https://github.com/HuLaxx/Sentinance/actions/runs/44816859900) and [real Chromium fixture/tamper acceptance](https://github.com/HuLaxx/Sentinance/actions/runs/44816859968). These are **synthetic, CI-local** results, not live exchange or deployed cloud measurements. The most recent branch may contain further changes: verify [PR #35 checks](https://github.com/HuLaxx/Sentinance/pull/35/checks) before treating the latest SHA as green.
+| Stage | What happens | Code |
+|---|---|---|
+| Capture | Connectors pull prices from several exchanges, and trades are published to Kafka. A durable worker writes them to PostgreSQL, and a replay rebuilds the same state. | [multi-exchange](apps/api/multi_exchange.py) · [durable ingestion](apps/api/durable_price_ingestion.py) |
+| Analyse | Technical indicators, anomaly detection and forecasts, checked against naive baselines | [indicators](apps/api/indicators.py) · [forecasts](apps/api/forecast_model.py) |
+| Reason | A LangGraph agent with retrieval over market news in Qdrant | [agent](apps/api/agent.py) · [RAG service](apps/api/rag_service.py) |
+| Show | Next.js dashboard with live updates over WebSocket and SSE | [web app](apps/web/src/app) · [API](apps/api/main.py) |
 
-The frontend's public Vercel address is not proof of a hosted Kafka/PostgreSQL/backend connection. The LangGraph evidence path runs deterministic citations with **no LLM requests**; other AI/RAG and LSTM modules are optional or experimental. The independent S3/Glue/Athena infrastructure is validated offline only, with no AWS resources provisioned.
+## Retrieval quality
 
-## 01 / The problem: markets generate noise
+The news retrieval is checked in CI against Qdrant on a labelled set of 36 articles and 24 queries written for this repo. Dense retrieval (BGE-small) against a BM25 keyword baseline:
 
-Exchange feeds arrive continuously. Indicators and forecasts create more signals, while analysts still need a way to interpret them and understand **which parts of a conclusion are measured, modeled or generated**.
+| | Dense | BM25 |
+|---|---:|---:|
+| Recall@5 | 0.979 | 0.896 |
+| MRR@10 | 0.979 | 0.755 |
+| Hit@1 | 0.958 | 0.625 |
 
-Sentinance explores one connected engineering answer: normalize market information, expose it through consistent APIs, add analytical and AI-assisted paths, then present it through a fast, readable dashboard.
+A search takes 8.7 ms at p50 and 13.5 ms at p95. The build fails if recall@5 or MRR drops below 0.90. Details are in [docs/RAG_RETRIEVAL_EVAL.md](docs/RAG_RETRIEVAL_EVAL.md).
 
-> **Design principle:** Separate the observed market data from the system's predictions and AI-generated interpretations.
+## Stack
 
-## 02 / The system map
+| Layer | |
+|---|---|
+| Frontend | Next.js 16, React, TypeScript, Tailwind CSS |
+| API | Python, FastAPI, WebSocket, SSE |
+| Data | Kafka, PostgreSQL, Redis, Parquet, dbt |
+| ML and AI | PyTorch (LSTM), simple statistical baselines, LangGraph, Qdrant, Gemini or Groq |
+| Platform | Docker, GitHub Actions, Terraform |
 
-<div align="center">
+The LLM providers are optional. Without an API key the agent still runs: it answers from the data with deterministic citations instead of calling a model.
 
-<img src="docs/assets/signal-architecture.svg" width="100%" alt="Conceptual Sentinance data-flow architecture, mapping exchange connectors, aggregation, FastAPI, Next.js and optional AI/ML infrastructure" />
+## Tests and CI
 
-<sub>Architectural overview: some external services are optional, configured or run with mock fallbacks. See the integration inventory below.</sub>
+CI runs the API test suite and the web tests and build on every push. Further workflows cover:
 
-</div>
+- Kafka to PostgreSQL ingestion with crash-and-replay tests against a real broker
+- dbt snapshot builds
+- forecast evaluation against baselines
+- a golden-question evaluation of the agent
+- a Chromium test of the dashboard
+- a Redis restart test
+- Terraform review
 
-### Four stages, one story
+## Run it locally
 
-| Stage | Responsibility | Evidence |
-| :--- | :--- | :--- |
-| **01. Capture** | Work with market connectors and external feeds | [Multi-exchange aggregation](apps/api/multi_exchange.py) |
-| **02. Analyze** | Calculate technical indicators and investigate forecasting approaches | [Indicators](apps/api/indicators.py) · [Prediction API](apps/api/predictor.py) |
-| **03. Reason** | Explore LangGraph orchestration, LLM fallbacks and retrieval | [Agent](apps/api/agent.py) · [RAG service](apps/api/rag_service.py) |
-| **04. Explain** | Surface insights in dashboard and asset interfaces | [Next.js frontend](apps/web/src/app) · [API routes](apps/api/main.py) |
-
-## 03 / Explore the experience
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-### 📡 Signal terminal
-
-Work with normalized market feeds, WebSocket price updates and technical indicators. The application is designed to degrade gracefully when a provider is unavailable.
-
-**Explore:** [Demo interface](https://sentinance.vercel.app/demo) · [Data integration docs](docs/WORKFLOW_MAP.md)
-
-</td>
-<td width="50%" valign="top">
-
-### 🧠 AI research desk
-
-Explore the separation of language-model commentary, retrieval, agent orchestration and measured or model-produced signals.
-
-**Explore:** [Agent module](apps/api/agent.py) · [System decision](docs/adr/002-langgraph-for-ai-agent.md)
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-### 📈 Forecasting lab
-
-Investigate LSTM-based prediction pathways alongside indicators, backtesting and fallback behavior. Forecasts are experimental outputs, not guarantees.
-
-**Explore:** [Prediction module](apps/api/predictor.py) · [ML architecture decision](docs/adr/009-lstm-price-prediction.md)
-
-</td>
-<td width="50%" valign="top">
-
-### 🛠️ Engineering observatory
-
-Review how backend services, test suites, container configurations and monitoring templates fit together.
-
-**Explore:** [CI workflows](.github/workflows) · [Infrastructure](infra) · [Architecture decisions](docs/adr)
-
-</td>
-</tr>
-</table>
-
-## 04 / Capability truth table
-
-This repository includes real implementation code **and** infrastructure that is optional, local-first, configured or simulated. These should not be confused with a fully running hosted stack.
-
-| Capability | Repository-level status | Where to verify |
-| :--- | :--- | :--- |
-| Next.js web experience / FastAPI endpoints | Implemented in source | [Web](apps/web) · [API](apps/api) |
-| Price WebSocket and technical indicator paths | Implemented in source; availability depends on data providers | [API modules](apps/api) |
-| Gemini / Groq model responses | Provider-dependent; mocked fallback documented | [Stack inventory](docs/TECH_STACK.md) |
-| LangGraph research orchestration | Agent code exists; mock-agent paths documented | [Agent](apps/api/agent.py) |
-| LSTM prediction / PyTorch | Optional model; mock predictions documented | [Forecasting](apps/api/predictor.py) |
-| PostgreSQL, Qdrant, Kafka, MLflow and Kubernetes | Mix of local/configured integrations, not proof of hosted operation | [Integration status](docs/TECH_STACK.md) · [Infrastructure](infra) |
-| Tests / code coverage | Suites exist; **current pass count and coverage not independently verified here** | [API tests](apps/api/tests) · [Web tests](apps/web/src/__tests__) |
-
-**Testing note:** Historical README figures are not live badges. Run the suites below or review the latest CI results before citing accuracy, latency, pass counts or coverage.
-
-## 05 / Technology layers
-
-| Layer | Technology |
-| :--- | :--- |
-| Frontend | Next.js 16, React 18, TypeScript, Tailwind CSS |
-| APIs and streaming | Python, FastAPI, WebSocket, SSE |
-| Analytics and ML | NumPy, PyTorch, LSTM forecasting, technical indicators |
-| AI / retrieval | LangGraph, Gemini/Groq integrations, Qdrant (optional/fallback) |
-| Data services | PostgreSQL, Redis, Kafka, dbt (availability varies by environment) |
-| Platform | Docker, GitHub Actions, Kubernetes and monitoring configurations |
-
-For precise package versions and whether a dependency is live, simulated or merely configured, use the [technical integration inventory](docs/TECH_STACK.md).
-
-## 06 / Run the system locally
-
-**Prerequisites:** Git, Node.js compatible with the current Next.js version, Python 3.10+ and optionally Docker. Refer to [setup documentation](docs/SETUP.md) and the repository's example environment files.
+You need Python 3.10+, Node 20+, and Docker if you want Kafka and Postgres.
 
 ```bash
 git clone https://github.com/HuLaxx/Sentinance.git
 cd Sentinance
 cp .env.example .env
 
-# Optional: start local infrastructure
-docker compose -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.dev.yml up -d      # optional: Kafka, Postgres, Redis, Qdrant
 
-# API (separate terminal)
 cd apps/api
-python -m venv .venv
-source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn main:app --reload --port 8000
 
-# Web (another terminal, from repo root)
+# in another terminal
 cd apps/web
 npm install
 npm run dev
 ```
 
-On Windows, activate the Python virtual environment with `.venv\Scripts\activate`. Configure environment variables locally and **never commit real secrets**. External integrations may require credentials, a trained model and running infrastructure.
+The web app is at http://localhost:3000 and the API docs at http://localhost:8000/docs. Setup notes are in [SETUP.md](SETUP.md).
 
-Useful local endpoints (when corresponding services are running): [Web](http://localhost:3000) · [FastAPI docs](http://localhost:8000/docs) · [API health](http://localhost:8000/health).
-
-### Testing
+Tests:
 
 ```bash
-# From repository root
-cd apps/api
-python -m pytest tests/ -q
-
-# In a separate shell
-cd apps/web
-npm run test -- --run
+cd apps/api && python -m pytest tests/ -q
+cd apps/web && npm run test -- --run
 ```
 
-Tests have not been executed as part of this presentation-only README update. Do not treat the commands as a verified green build.
+## Design notes
 
-## 07 / Engineering decisions
+I wrote up the main decisions as ADRs:
 
-Great technical work is easier to trust when it shows **why** trade-offs were made.
+- [Kafka for event streaming](docs/adr/004-kafka-for-event-streaming.md)
+- [Degrading gracefully when a provider is down](docs/adr/005-graceful-degradation.md)
+- [LangGraph for the agent](docs/adr/002-langgraph-for-ai-agent.md)
+- [LSTM forecasting](docs/adr/009-lstm-price-prediction.md)
 
-- [Streaming and event decisions](docs/adr/004-kafka-for-event-streaming.md)
-- [Graceful degradation and provider fallbacks](docs/adr/005-graceful-degradation.md)
-- [LSTM forecasting approach](docs/adr/009-lstm-price-prediction.md)
-- [Data lineage](docs/data_lineage.md)
-- [System workflow and integration detail](docs/WORKFLOW_MAP.md)
-- [Deployment options and limits](docs/DEPLOYMENT.md)
+[Data lineage](docs/data_lineage.md) and the [workflow map](docs/WORKFLOW_MAP.md) cover how data moves through the system.
 
-## 08 / Maturity and next steps
+## The live demo
 
-- [x] Maintain real source modules, API routes, local infrastructure and ADRs.
-- [x] Publish a conceptual system map and original animated Signal Atlas artwork.
-- [x] Make optional/mock integrations explicit in the main README.
-- [ ] Run the current test suites and publish reproducible status/coverage in CI.
-- [ ] Verify production demo features against local stack capabilities.
-- [ ] Replace conceptual preview imagery with labeled real screenshots or recorded product walkthroughs.
-- [ ] Document concrete evaluation datasets and reproducible forecasting results before publishing numerical performance claims.
+[sentinance.vercel.app](https://sentinance.vercel.app) is the frontend. Kafka, PostgreSQL and the model services run locally and in CI, not behind the public site. The AWS Terraform in [`infra/terraform/analytics`](infra/terraform/analytics/README.md) validates but hasn't been applied.
+
+## What's next
+
+- Publish forecast results on a fixed evaluation window, next to the baselines.
+- Host the API so the public demo shows live data instead of a fallback.
+
+Not financial advice. This is a learning project.
 
 ---
 
-<div align="center">
-
-### From market noise to engineering clarity.
-
-[**Open demo**](https://sentinance.vercel.app) · [**Portfolio**](https://portfolio.hulax.uk/) · [**GitHub**](https://github.com/HuLaxx) · [**LinkedIn**](https://www.linkedin.com/in/rahul-khanke-853717218/)
-
-<sub>Built by Rahul Khanke / HuLaX · A technical portfolio project, not financial advice.</sub>
-
-</div>
-
-
-### Review-only AWS analytics sandbox
-
-The isolated [`infra/terraform/analytics`](infra/terraform/analytics/README.md) root defines limited S3/Glue/Athena/OIDC scaffolding for an opt-in nonproduction review. The parent `infra/terraform/main.tf` is a legacy costly EKS/NAT proposal; it is **not** the recommended default and has not been applied. No live AWS deployment is claimed.
+Built by [Rahul Khanke](https://portfolio.hulax.uk/) · [GitHub](https://github.com/HuLaxx) · [LinkedIn](https://www.linkedin.com/in/rahulkhanke/)
