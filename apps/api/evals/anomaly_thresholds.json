@@ -1,0 +1,15 @@
+{
+  "_comment": "Floors for evals/anomaly_eval.py --gate. Measured locally on 2026-12-29 (every number is deterministic except throughput): F1 0.626, precision 0.665, recall price_spike 0.526 / price_jump 0.469 / volume_burst 0.469 / volatility_shift 0.917, F1 margin over the shipped heuristic 0.500, 10 clean-data alarms per 1,000 bars, 40 of 40 test seeds beating the heuristic. Floors leave room for small modelling changes; throughput is a smoke floor for a shared CI runner.",
+  "min_f1": 0.55,
+  "min_precision": 0.6,
+  "min_recall_by_type": {
+    "price_spike": 0.45,
+    "price_jump": 0.4,
+    "volume_burst": 0.4,
+    "volatility_shift": 0.85
+  },
+  "min_f1_margin_over_heuristic": 0.4,
+  "max_clean_alarms_per_1000_bars": 15,
+  "min_seeds_beating_heuristic": 36,
+  "min_ticks_per_s": 50000
+}
