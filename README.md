@@ -106,6 +106,7 @@ This repository includes real implementation code **and** infrastructure that is
 | :--- | :--- | :--- |
 | Next.js web experience / FastAPI endpoints | Implemented in source | [Web](apps/web) · [API](apps/api) |
 | Price WebSocket and technical indicator paths | Implemented in source; availability depends on data providers | [API modules](apps/api) |
+| Market anomaly detection | Online, regime-adaptive detector (return shocks, volume bursts, volatility-regime CUSUM) on the API anomaly path. Evaluated in CI on the real BTCUSDT sample with injected, semi-synthetic labels: F1 0.63 against 0.13 for the previous fixed rules. Volume-burst recall is still weak | [Detector](apps/api/online_anomaly.py) · [Evaluation](docs/ANOMALY_DETECTION_EVAL.md) |
 | Gemini / Groq model responses | Provider-dependent; mocked fallback documented | [Stack inventory](docs/TECH_STACK.md) |
 | LangGraph research orchestration | Agent code exists; mock-agent paths documented | [Agent](apps/api/agent.py) |
 | LSTM prediction / PyTorch | Optional model; mock predictions documented | [Forecasting](apps/api/predictor.py) |

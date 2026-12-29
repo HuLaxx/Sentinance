@@ -12,7 +12,15 @@ from datetime import UTC, datetime
 
 import structlog
 
+from online_anomaly import detect_last_bar
+
 log = structlog.get_logger()
+
+STATISTICAL_DESCRIPTIONS = {
+    "return_shock": "Bar return is {score:+.1f} standard deviations from the current volatility regime",
+    "volume_burst": "Volume is {score:.1f} standard deviations above its recent level",
+    "volatility_regime_shift": "Sustained rise in volatility (CUSUM {score:.1f})",
+}
 
 
 @dataclass
@@ -206,5 +214,22 @@ def run_anomaly_detection(
         for m in manipulation:
             m.symbol = symbol
             anomalies.append(m)
+
+    # Regime-adaptive statistical checks on the latest bar (online_anomaly.py),
+    # evaluated against these fixed rules in docs/ANOMALY_DETECTION_EVAL.md.
+    for detection in detect_last_bar(symbol, prices, volumes):
+        anomalies.append(
+            Anomaly(
+                symbol=symbol,
+                anomaly_type=detection.kind,
+                severity=detection.severity,
+                description=STATISTICAL_DESCRIPTIONS[detection.kind].format(
+                    score=detection.score
+                ),
+                value=detection.score,
+                threshold=detection.threshold,
+                timestamp=datetime.now(UTC).isoformat(),
+            )
+        )
 
     return anomalies

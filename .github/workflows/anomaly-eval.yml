@@ -1,0 +1,136 @@
+# Labelled evaluation of the online market anomaly detector against the
+# fixed-threshold rules already shipped in anomaly_detection.py. Base data is
+# the pinned real hourly BTCUSDT sample; labels are SEMI-SYNTHETIC (injected
+# anomalies); the throughput benchmark uses SYNTHETIC ticks. Gated by floors in
+# apps/api/evals/anomaly_thresholds.json and posted to the PR. No network, no
+# API keys, no cloud resources.
+name: Anomaly Detection Evaluation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/online_anomaly.py'
+      - 'apps/api/anomaly_detection.py'
+      - 'apps/api/evals/anomaly_*'
+      - 'apps/api/data/btc_training_data.json'
+      - 'apps/api/tests/unit/test_online_anomaly.py'
+      - 'apps/api/tests/unit/test_anomaly_*.py'
+      - 'docs/ANOMALY_DETECTION_EVAL.md'
+      - '.github/workflows/anomaly-eval.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/api/online_anomaly.py'
+      - 'apps/api/anomaly_detection.py'
+      - 'apps/api/evals/anomaly_*'
+      - '.github/workflows/anomaly-eval.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: anomaly-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REPORT_DIR: ${{ github.workspace }}/anomaly-eval-report
+
+jobs:
+  evaluate:
+    name: Anomaly detection precision, recall and throughput
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install API dependencies (without PyTorch and the MLOps extras these tests do not load)
+        run: |
+          mkdir -p "$REPORT_DIR"
+          grep -v -i -E '^(torch|--extra-index-url|mlflow|great-expectations)' requirements.txt > "$RUNNER_TEMP/requirements-eval.txt"
+          python -m pip install --upgrade pip
+          pip install -r "$RUNNER_TEMP/requirements-eval.txt" pytest pytest-asyncio pytest-cov
+          { python --version; nproc; pip freeze | grep -i -E '^(structlog|fastapi|pytest)='; } | tee "$REPORT_DIR/versions.txt"
+
+      - name: Unit tests (detector, evaluation, PR comment, existing anomaly contracts)
+        id: tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=. pytest -o addopts="" -q \
+            tests/unit/test_online_anomaly.py tests/unit/test_anomaly_eval.py \
+            tests/unit/test_anomaly_utc.py tests/unit/test_enhanced_ai_failure_contracts.py \
+            tests/unit/test_remaining_utc_contracts.py tests/unit/test_remaining_failure_contracts.py \
+            --cov=online_anomaly --cov=anomaly_detection --cov=evals.anomaly_eval \
+            --cov=evals.anomaly_eval_comment --cov-report=xml:"$REPORT_DIR/coverage.xml" \
+            --cov-report=term --junitxml="$REPORT_DIR/junit.xml" 2>&1 | tee "$REPORT_DIR/tests.log"
+
+      - name: Evaluate and gate (labelled test half, clean-data alarm rate, throughput)
+        id: eval_gate
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=. python -m evals.anomaly_eval --gate \
+            --output "$REPORT_DIR/report.json" --markdown "$REPORT_DIR/report.md" 2>&1 | tee "$REPORT_DIR/eval.log"
+
+      - name: Reproducibility, a second run must give identical scores
+        id: repeat
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=. python -m evals.anomaly_eval --no-benchmark \
+            --output "$REPORT_DIR/report_repeat.json" > /dev/null
+          python - "$REPORT_DIR/report.json" "$REPORT_DIR/report_repeat.json" <<'EOF' 2>&1 | tee "$REPORT_DIR/repeat.log"
+          import json, sys
+          drop = {"benchmark", "gate"}
+          first, second = (
+              {k: v for k, v in json.load(open(p)).items() if k not in drop} for p in sys.argv[1:]
+          )
+          assert first == second, "scores differ between two runs"
+          print("identical calibration, scores and real-data alarms across two runs (throughput excluded)")
+          EOF
+
+      - name: Upload evaluation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anomaly-eval
+          path: ${{ env.REPORT_DIR }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Post results to the pull request
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME_1_TESTS: ${{ steps.tests.outcome }}
+          OUTCOME_2_EVAL_GATE: ${{ steps.eval_gate.outcome }}
+          OUTCOME_3_REPEAT: ${{ steps.repeat.outcome }}
+        run: |
+          PYTHONPATH=. python -m evals.anomaly_eval_comment "$REPORT_DIR" > "$REPORT_DIR/comment.md"
+          gh pr comment "$PR_NUMBER" --body-file "$REPORT_DIR/comment.md"
+
+      - name: Fail if any step failed
+        if: always()
+        env:
+          TESTS: ${{ steps.tests.outcome }}
+          EVAL_GATE: ${{ steps.eval_gate.outcome }}
+          REPEAT: ${{ steps.repeat.outcome }}
+        run: |
+          echo "tests=$TESTS eval_gate=$EVAL_GATE repeat=$REPEAT"
+          test "$TESTS" = success
+          test "$EVAL_GATE" = success
+          test "$REPEAT" = success
