@@ -459,7 +459,7 @@ pre-existing npm audit failure that #49 fixes.
 
 ## 2026-12-29: Online market anomaly detection with a labelled evaluation (beyond the backlog)
 
-**PR:** PR_PLACEHOLDER (branch `improve/anomaly-detection-eval-20261229`) ·
+**PR:** [#54](https://github.com/HuLaxx/Sentinance/pull/54) (branch `improve/anomaly-detection-eval-20261229`) ·
 **Design and results:** [ANOMALY_DETECTION_EVAL.md](ANOMALY_DETECTION_EVAL.md)
 
 **Why this item:** every backlog item (1–6) already has an open PR (#45, #47,
@@ -506,10 +506,11 @@ open PRs change, apart from this log and the skills map.
   fixes lowered every detector's scores; the numbers below are after the
   fixes.
 
-**Evidence** (local, Python 3.13; CI_EVIDENCE_PLACEHOLDER)
+**Evidence** (CI [run 52611523565](https://github.com/HuLaxx/Sentinance/actions/runs/52611523565) on commit `75da0ac`, Python 3.11, `ubuntu-latest`. It reproduced every local score exactly, and a second run in the same job gave identical scores.)
 
-- **Tests:** 42 new tests (25 for the detector and 17 for the evaluation and
-  comment) pass, along with the existing anomaly contract tests. Mutation
+- **Tests:** 80 passed and 0 failed in CI, with 96.0% line coverage of the
+  four modules involved. That is 42 new tests (25 for the detector and 17 for
+  the evaluation and comment) plus the existing anomaly contract tests. Mutation
   checks: reverting the CUSUM cap fails 2 tests, and removing the clipping
   fails 1.
 - **Labelled test half** (semi-synthetic: 203 injected events, 40 seeds):
@@ -532,10 +533,15 @@ open PRs change, apart from this log and the skills map.
   rule. That rule's precision is 0.079.
 - **Real-data alarms:** the sample's own alarms include +2.0% at 2025-12-26
   02:00 UTC and −1.6% at 2025-12-29 09:00 UTC. These are genuine moves.
-- **Throughput (synthetic):** 200,000 ticks over 50 symbols at about 350k
-  ticks/s locally, single-threaded, with per-update p99 of 6–10 µs.
+- **Throughput (synthetic):** 200,000 ticks over 50 symbols at 339,819
+  ticks/s in CI, single-threaded. Per-update latency was p50 2.98 µs and p99
+  4.35 µs (about 350k ticks/s locally).
+- **Code Quality fix:** the first push failed `Code Quality` on import order.
+  `apps/api` modules are first-party when ruff runs from that folder, as CI
+  does, but not from the repo root. The imports were re-sorted with CI's ruff
+  0.17.8, which passes on the whole of `apps/api`.
 
-**Status: STATUS_PLACEHOLDER** (real price sample with semi-synthetic labels,
+**Status: COMPLETED & VERIFIED** (CI; real price sample with semi-synthetic labels,
 one symbol, hourly bars). The detector is not deployed and not connected to a
 live alert channel.
 

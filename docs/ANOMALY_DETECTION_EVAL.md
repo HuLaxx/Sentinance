@@ -84,9 +84,10 @@ Design points:
 
 ## Results
 
-Measured locally on 2026-12-29 (Python 3.13). Every number except throughput
-is deterministic; the CI run linked in the
-[improvement log](IMPROVEMENT_LOG.md) reproduces them.
+Measured locally on 2026-12-29 (Python 3.13). CI
+[run 52611523565](https://github.com/HuLaxx/Sentinance/actions/runs/52611523565)
+(Python 3.11) reproduced every number except throughput exactly, and a second
+run in the same job gave identical scores.
 
 | Detector | Precision | Precision excl. base-series alarms | Recall | F1 (seed mean ± sd) | Volatility-shift delay, median / p90 (bars) | Clean-data alarms per 1,000 bars |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -108,10 +109,11 @@ The calibrated thresholds are a return z of 7.0, a volume z of 3.0 and a
 CUSUM h of 24. The online detector beat the shipped heuristic on 40 of 40
 test seeds.
 
-The online detector ran at about 350,000 ticks per second on synthetic data:
+The online detector ran at 339,819 ticks per second in CI on synthetic data:
 200,000 Gaussian random-walk ticks over 50 symbols, single-threaded and in
-process. Per-update latency was p50 2.8 µs and p99 6–10 µs on a local
-container; the CI figure is in the PR comment.
+process. Per-update latency was p50 2.98 µs, p95 3.17 µs and p99 4.35 µs.
+Locally it ran at about 350,000 ticks per second. This is the detector's own
+cost, not an end-to-end latency.
 
 ### What the numbers say, and what they do not
 
