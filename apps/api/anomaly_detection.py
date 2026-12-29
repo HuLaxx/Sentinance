@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import structlog
+
 from online_anomaly import detect_last_bar
 
 log = structlog.get_logger()

@@ -409,11 +409,11 @@ def calibrate_static(
 # ------------------------------------------------------------- real data
 def real_data_alarms(
     config: DetectorConfig, series: Series, top: int = 10
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Alarms on the unmodified sample, largest first, for a reader to check."""
     detector = OnlineAnomalyDetector(config, max_symbols=1)
     bars = zip(series.timestamps, series.prices, series.volumes, strict=True)
-    rows = []
+    rows: list[dict[str, Any]] = []
     for index, detection in detector.run("BTCUSDT", bars):
         move = math.log(series.prices[index] / series.prices[index - 1])
         rows.append(
@@ -544,7 +544,7 @@ def run_evaluation(include_benchmark: bool = True) -> dict[str, Any]:
     return report
 
 
-def apply_gate(report: dict[str, Any], thresholds: dict[str, float]) -> list[str]:
+def apply_gate(report: dict[str, Any], thresholds: dict[str, Any]) -> list[str]:
     failures: list[str] = []
     online, heuristic = report["results"]["online"], report["results"]["heuristic"]
 

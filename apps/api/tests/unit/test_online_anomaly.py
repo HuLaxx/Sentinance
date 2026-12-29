@@ -5,6 +5,7 @@ import math
 import random
 
 import pytest
+
 from anomaly_detection import STATISTICAL_DESCRIPTIONS, run_anomaly_detection
 from online_anomaly import (
     HOURLY_BAR_CONFIG,

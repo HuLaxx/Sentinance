@@ -386,6 +386,6 @@ def detect_last_bar(
     return last
 
 
-def with_overrides(config: DetectorConfig, **overrides: float) -> DetectorConfig:
+def with_overrides(config: DetectorConfig, **overrides: Any) -> DetectorConfig:
     """Copy of ``config`` with some thresholds changed (used for calibration)."""
     return replace(config, **overrides)

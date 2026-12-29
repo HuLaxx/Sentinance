@@ -6,6 +6,7 @@ import json
 import math
 
 import pytest
+
 from evals import anomaly_eval as ev
 from evals.anomaly_eval_comment import MARKER, build_comment
 from online_anomaly import HOURLY_BAR_CONFIG
