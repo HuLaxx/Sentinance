@@ -554,7 +554,7 @@ model's inputs and residuals, and a model registry with promotion gates.
 
 ## 2027-01-01: Drift monitoring, a gated model registry and rollback (beyond the backlog)
 
-**PR:** see the PR that adds this entry ·
+**Branch:** `improve/mlops-registry-drift-20270101` (PR not yet opened; see status) ·
 **Design and results:** [MLOPS_DRIFT_REGISTRY.md](MLOPS_DRIFT_REGISTRY.md)
 
 All six backlog items and the anomaly evaluation already have open PRs (#45,
@@ -591,8 +591,7 @@ that register a router.
   zeros) absorbed every larger value into one PSI bin. Bins are now
   right-closed.
 
-**Evidence** (local run. The workflow's PR comment has the CI numbers; every
-figure except the timings is deterministic.)
+**Evidence** (local runs; every figure except the timings is deterministic)
 
 - Data: the pinned real 1,000-bar hourly BTCUSDT sample. Drift windows and
   serving faults are **semi-synthetic** (real bars with injected shifts).
@@ -620,9 +619,14 @@ figure except the timings is deterministic.)
 - Throughput (local, single thread): a 168-bar drift assessment takes 1.13 ms
   p50 and 1.18 ms p95. The performance monitor handles about 1.6 M updates/s.
 
-**Status: COMPLETED & VERIFIED** once the workflow passes on the PR. It covers
-one symbol and 42 days, with semi-synthetic drift and fault labels. Nothing is
-deployed, and no live traffic is monitored.
+**Status: IMPLEMENTED BUT NOT VERIFIED** in CI. Every number above comes from
+local runs: the full evaluation with `--gate` passed, and the 59 tests passed
+in a clean virtualenv with the workflow's pinned test dependencies and
+ruff 0.17.8. The scheduled run pushed the branch, but its attempt to open the
+pull request was blocked, so the workflow, which triggers on `pull_request`,
+has not run yet. This becomes **COMPLETED & VERIFIED** when the workflow passes
+on the PR. The evaluation covers one symbol and 42 days, with semi-synthetic
+drift and fault labels. Nothing is deployed, and no live traffic is monitored.
 
 **Next:** review and merge the open PRs, starting with #49. After that, the
 remaining skill target is data-quality checks on the price ledger
