@@ -154,7 +154,7 @@
 |-----------|----------------|--------|
 | Feature Store | LSTM training | ✅ Connected |
 | LSTM model | MLflow | ✅ Logging |
-| Predictions | drift_detection.py | ✅ Monitoring |
+| Predictions | `apps/api/drift_monitor.py` (PSI/KS drift, Page-Hinkley vs naive) and `model_registry.py` (gated promotion, rollback) | ✅ Evaluated in CI on the pinned BTCUSDT sample with injected shifts ([MLOPS_DRIFT_REGISTRY.md](MLOPS_DRIFT_REGISTRY.md)); not connected to live traffic. The older `apps/ml/drift_detection.py` is untested. |
 | Model versions | A/B testing | ✅ Framework |
 
 ### Layer 5: ML → API

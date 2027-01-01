@@ -1,0 +1,17 @@
+{
+  "max_calibrated_false_alarm_rate": 0.03,
+  "min_detection_rate": {
+    "volatility_scale=2": 0.9,
+    "volume_scale=3": 0.95,
+    "trend_sigma=0.5": 0.95,
+    "stale_fraction=0.2": 0.7
+  },
+  "faults": {
+    "stale_input_bars=1": {"min_detected": 3, "max_delay_bars": 96},
+    "stale_input_bars=3": {"min_detected": 3, "max_delay_bars": 24},
+    "bias_sigma=1": {"min_detected": 3, "max_delay_bars": 24},
+    "bias_sigma=2": {"min_detected": 3, "max_delay_bars": 12}
+  },
+  "lifecycle_approvals": [true, false, false, false, true],
+  "rollback_target": "drift_v1"
+}

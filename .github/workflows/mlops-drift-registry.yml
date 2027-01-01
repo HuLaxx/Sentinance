@@ -1,0 +1,144 @@
+# Feature-drift monitoring, live forecast-performance monitoring, and the model
+# registry's promotion gate and rollback, evaluated on the pinned real hourly
+# BTCUSDT sample. Drift windows and serving faults are SEMI-SYNTHETIC (real bars
+# with injected, known shifts); forecast errors, gate statistics and the real-data
+# drift findings come from unmodified bars. Gated by floors in
+# apps/api/evals/drift_thresholds.json and posted to the PR. No network, no API
+# keys, no cloud resources.
+name: MLOps Drift Monitoring and Model Registry
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/api/drift_monitor.py'
+      - 'apps/api/model_registry.py'
+      - 'apps/api/experiment_registry.py'
+      - 'apps/api/forecast_model.py'
+      - 'apps/api/routers/model_ops_router.py'
+      - 'apps/api/evals/drift_*'
+      - 'apps/api/data/btc_training_data.json'
+      - 'apps/api/tests/unit/test_drift_*.py'
+      - 'apps/api/tests/unit/test_model_registry.py'
+      - 'docs/MLOPS_DRIFT_REGISTRY.md'
+      - '.github/workflows/mlops-drift-registry.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/api/drift_monitor.py'
+      - 'apps/api/model_registry.py'
+      - 'apps/api/evals/drift_*'
+      - '.github/workflows/mlops-drift-registry.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: mlops-drift-registry-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REPORT_DIR: ${{ github.workspace }}/mlops-eval-report
+
+jobs:
+  evaluate:
+    name: Drift detection, performance monitor, promotion gate and rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install test dependencies (the monitors and registry need only the standard library)
+        run: |
+          mkdir -p "$REPORT_DIR"
+          python -m pip install --upgrade pip
+          # NumPy and SciPy are only used by tests that cross-check the pure-Python
+          # quantile, KS statistic and Kolmogorov distribution against them.
+          pip install fastapi==0.104.1 httpx==0.25.2 pytest==7.4.3 pytest-asyncio==0.21.1 \
+            pytest-cov==4.1.0 numpy scipy
+          { python --version; nproc; pip freeze | grep -i -E '^(fastapi|numpy|scipy|pytest)='; } \
+            | tee "$REPORT_DIR/versions.txt"
+
+      - name: Unit tests (monitors, registry, evaluation, API route, PR comment)
+        id: tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=. pytest -o addopts="" -q \
+            tests/unit/test_drift_monitor.py tests/unit/test_model_registry.py \
+            tests/unit/test_drift_eval.py tests/unit/test_forecast_model.py \
+            --cov=drift_monitor --cov=model_registry --cov=evals.drift_eval \
+            --cov=evals.drift_eval_comment --cov=routers.model_ops_router \
+            --cov-report=xml:"$REPORT_DIR/coverage.xml" --cov-report=term \
+            --junitxml="$REPORT_DIR/junit.xml" 2>&1 | tee "$REPORT_DIR/tests.log"
+
+      - name: Evaluate and gate (drift power and false alarms, fault detection, registry lifecycle)
+        id: eval_gate
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=. python -m evals.drift_eval --gate \
+            --output "$REPORT_DIR/report.json" --markdown "$REPORT_DIR/report.md" 2>&1 \
+            | tee "$REPORT_DIR/eval.log"
+
+      - name: Reproducibility, a second run must give identical results
+        id: repeat
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=. python -m evals.drift_eval --no-benchmark \
+            --output "$REPORT_DIR/report_repeat.json" > /dev/null
+          python - "$REPORT_DIR/report.json" "$REPORT_DIR/report_repeat.json" <<'EOF' 2>&1 | tee "$REPORT_DIR/repeat.log"
+          import json, sys
+          drop = {"benchmark", "gate"}
+          first, second = (
+              {k: v for k, v in json.load(open(p)).items() if k not in drop} for p in sys.argv[1:]
+          )
+          assert first == second, "results differ between two runs"
+          print("identical drift rates, fault detection, gate statistics and lifecycle across two runs (timings excluded)")
+          EOF
+
+      - name: Upload evaluation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlops-drift-registry-eval
+          path: ${{ env.REPORT_DIR }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Post results to the pull request
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME_1_TESTS: ${{ steps.tests.outcome }}
+          OUTCOME_2_EVAL_GATE: ${{ steps.eval_gate.outcome }}
+          OUTCOME_3_REPEAT: ${{ steps.repeat.outcome }}
+        run: |
+          PYTHONPATH=. python -m evals.drift_eval_comment "$REPORT_DIR" > "$REPORT_DIR/comment.md"
+          gh pr comment "$PR_NUMBER" --body-file "$REPORT_DIR/comment.md"
+
+      - name: Fail if any step failed
+        if: always()
+        env:
+          TESTS: ${{ steps.tests.outcome }}
+          EVAL_GATE: ${{ steps.eval_gate.outcome }}
+          REPEAT: ${{ steps.repeat.outcome }}
+        run: |
+          echo "tests=$TESTS eval_gate=$EVAL_GATE repeat=$REPEAT"
+          test "$TESTS" = success
+          test "$EVAL_GATE" = success
+          test "$REPEAT" = success
