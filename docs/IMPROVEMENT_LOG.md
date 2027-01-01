@@ -613,14 +613,15 @@ that register a router.
   verify, and an edited event is detected.
 - Ridge AR(1) and the drift model are only **non-inferior** to last close, at
   +0.02% MAE. Neither adds skill on hourly BTC.
-- Tests: 59 pass, 1 skips locally (it needs the full API dependencies). Line
-  coverage is 98% over the five new modules. The statistics are cross-checked
+- Tests: 60 pass. The `main` route check needs the full API dependencies, and
+  it passed once they were installed; the other 59 pass in the workflow's
+  minimal environment. Line coverage is 98% over the five new modules. The statistics are cross-checked
   against NumPy and SciPy.
 - Throughput (local, single thread): a 168-bar drift assessment takes 1.13 ms
   p50 and 1.18 ms p95. The performance monitor handles about 1.6 M updates/s.
 
 **Status: IMPLEMENTED BUT NOT VERIFIED** in CI. Every number above comes from
-local runs: the full evaluation with `--gate` passed, and the 59 tests passed
+local runs: the full evaluation with `--gate` passed, and the 60 tests passed
 in a clean virtualenv with the workflow's pinned test dependencies and
 ruff 0.17.8. The scheduled run pushed the branch, but its attempt to open the
 pull request was blocked, so the workflow, which triggers on `pull_request`,
